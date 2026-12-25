@@ -9,6 +9,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod events;
 mod frames;
 mod liquid;
@@ -265,6 +266,10 @@ struct App {
     sparks: Vec<liquid::Spark>,
     /// Windows animations are off: keep the motion plain.
     calm: bool,
+    /// Previous cover and when the new one arrived: the cover flips over.
+    flip: Option<(Option<Arc<media::Art>>, Instant)>,
+    /// Blurred cover the size of the panel, rebuilt when the cover or the scale changes.
+    aurora: Option<(Arc<media::Art>, u32, sk::Pixmap)>,
     open: bool,
     pinned: bool,
     hovering: bool,
@@ -683,6 +688,8 @@ fn main() -> Result<()> {
             bubble: Spring::new(0.0),
             sparks: Vec::new(),
             calm: !system::animations_enabled(),
+            flip: None,
+            aurora: None,
             open: false,
             pinned: false,
             hovering: false,

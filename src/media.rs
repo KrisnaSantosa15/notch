@@ -29,6 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 /// Scaled-down album artwork, plus an accent color extracted from it.
 pub struct Art {
     pub image: sk::Pixmap,
+    /// The cover averaged down to a few soft color fields.
+    pub glow: sk::Pixmap,
     pub accent: [u8; 3],
 }
 
@@ -323,7 +325,7 @@ fn fake_art() -> Arc<Art> {
         }
         let accent = accent_of(&data);
         let image = sk::IntSize::from_wh(S, S).and_then(|size| sk::Pixmap::from_vec(data, size)).unwrap();
-        Arc::new(Art { image, accent })
+        Arc::new(Art { glow: glow_of(&image), image, accent })
     })
     .clone()
 }
@@ -425,7 +427,30 @@ fn fetch_art(props: &Props) -> windows::core::Result<Art> {
     let image = sk::IntSize::from_wh(S, S)
         .and_then(|size| sk::Pixmap::from_vec(data, size))
         .ok_or_else(windows::core::Error::empty)?;
-    Ok(Art { image, accent })
+    Ok(Art { glow: glow_of(&image), image, accent })
+}
+
+/// Averages the cover to 6x4 colors. Stretched back over the panel they melt into each other.
+fn glow_of(image: &sk::Pixmap) -> sk::Pixmap {
+    const W: u32 = 6;
+    const H: u32 = 4;
+    let mut out = sk::Pixmap::new(W, H).unwrap();
+    let (bw, bh) = (image.width() / W, image.height() / H);
+    for (i, px) in out.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (gx, gy) = (i as u32 % W, i as u32 / W);
+        let mut sum = [0u32; 3];
+        for y in gy * bh..(gy + 1) * bh {
+            for x in gx * bw..(gx + 1) * bw {
+                let at = ((y * image.width() + x) * 4) as usize;
+                for (s, v) in sum.iter_mut().zip(&image.data()[at..at + 3]) {
+                    *s += *v as u32;
+                }
+            }
+        }
+        let n = (bw * bh).max(1);
+        *px = [(sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8, 255];
+    }
+    out
 }
 
 /// Most vibrant color from artwork, brightened for readability on dark backgrounds.

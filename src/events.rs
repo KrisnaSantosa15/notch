@@ -8,6 +8,8 @@ const SHELF_VISIBLE: usize = 5;
 const TASKS_VISIBLE: usize = 3;
 const CLIPS_VISIBLE: usize = 3;
 const MAX_CLIPS: usize = 30;
+/// Seconds a cover takes to turn over.
+pub(crate) const FLIP: f32 = 0.5;
 
 impl App {
     fn current_live(&self) -> Live {
@@ -233,13 +235,21 @@ impl App {
     /// Equalizer and power HUD animations only run while visible in the closed notch.
     fn update_live_timer(&mut self) {
         let power_hud = matches!(self.live, Live::Hud(Hud::Power(_, _)));
-        let want = !self.open
+        let music = self.open && self.tab == Tab::Music && self.info.playing && !self.hidden;
+        let want = music
+            || !self.open
             && !self.hidden
             && (self.welcome_tour
                 || power_hud
                 || ((matches!(self.live, Live::Media | Live::Lyric)
                     || (self.focus.running() && self.info.has_session))
                     && self.info.playing));
+        // slim and compact bars have no equalizer worth listening for
+        audio::listen(
+            self.config.behavior.audio_reactive
+                && self.info.playing
+                && (music || want && (matches!(self.live, Live::Media | Live::Lyric) || self.focus.running())),
+        );
         if want != self.live_timer {
             self.live_timer = want;
             unsafe {
@@ -260,7 +270,7 @@ impl App {
     fn still_moving(&self) -> bool {
         let ringing = self.live == Live::Reminder && self.live_since.elapsed().as_secs_f32() < 1.2;
         let popping = self.draft_time_since.is_some_and(|t| t.elapsed().as_secs_f32() < 0.35);
-        self.drag_in || ringing || popping || !self.sparks.is_empty()
+        self.drag_in || ringing || popping || !self.sparks.is_empty() || self.flip.is_some()
     }
 
     /// A last frame can still be queued after the motion ends; ignore it.
@@ -285,6 +295,9 @@ impl App {
             self.bubble.step(dt / steps, 0.72);
         }
         liquid::step(&mut self.sparks, dt);
+        if self.flip.as_ref().is_some_and(|(_, since)| since.elapsed().as_secs_f32() > FLIP) {
+            self.flip = None;
+        }
         let springs = [self.w, self.h, self.r, self.scroll, self.bubble];
         if springs.iter().all(Spring::done) && self.content_alpha() >= 1.0 && !self.still_moving() {
             for s in [&mut self.w, &mut self.h, &mut self.r, &mut self.scroll, &mut self.bubble] {
@@ -1130,6 +1143,14 @@ impl App {
     pub(crate) fn on_media(&mut self) {
         let info = self.media.state.lock().unwrap().clone();
         let new_track = info.has_session && (info.title != self.info.title || !self.info.has_session);
+        let same_art = match (&self.info.art, &info.art) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_art && info.art.is_some() && self.info.has_session && !self.calm {
+            self.flip = Some((self.info.art.clone(), Instant::now()));
+        }
         self.info = info;
         // lyrics column layout is recalculated automatically by view.rs if lyrics change
         self.lyrics = self.media.lyrics.lock().unwrap().clone();
@@ -1139,6 +1160,17 @@ impl App {
         }
         self.sync_lyric();
         self.retarget();
+    }
+
+    /// How much of the current lyric line has been sung (0..1).
+    pub(crate) fn sung(&self) -> f32 {
+        let Some((lyrics, i)) = lyrics_of(&self.lyrics).zip(self.lyric_line) else { return 1.0 };
+        let Some((start, text)) = lyrics.lines.get(i) else { return 1.0 };
+        let gap = lyrics.lines.get(i + 1).map_or(6.0, |(next, _)| next - start);
+        // lines are only timed at their start: assume a singing pace, but finish before the next one
+        let pace = 0.7 + text.chars().count() as f64 * 0.095;
+        let length = pace.min(gap * 0.92).max(0.3);
+        ((self.info.position_now() + 0.1 - start) / length).clamp(0.0, 1.0) as f32
     }
 
     /// Match current lyric line with track position, then set a timer for the next line.

@@ -1,5 +1,6 @@
 //! Notch layouts: closed state (live activity) and open state (tabs).
 
+use crate::events::FLIP;
 use crate::ui::*;
 use crate::*;
 
@@ -178,7 +179,7 @@ impl App {
                 let sat_cy = sat_h / 2.0;
                 let closed_a = closed_a * ((self.bubble.x - 22.0) / 20.0).clamp(0.0, 1.0);
                 match &self.info.art {
-                    Some(art) => f.image(&art.image, sat_x + 6.0, 6.0, 20.0, 6.0, closed_a),
+                    Some(_) => self.cover(&mut f, sat_x + 6.0, 6.0, 20.0, 6.0, closed_a),
                     None => {
                         self.draw_equalizer(&mut f, sat_x + sat_w - 6.0, sat_cy, closed_a);
                     }
@@ -213,6 +214,9 @@ impl App {
             }
         }
         if open_a > 0.0 {
+            if self.tab == Tab::Music && self.info.has_session {
+                self.draw_aurora(&mut f, x0, x1, h, open_a);
+            }
             // buttons only become clickable once sufficiently visible
             let hits = if open_a > 0.6 { Some(&mut hits) } else { None };
             let mut c = Ctx { f: &mut f, hits, hover: self.hover, a: open_a };
@@ -416,7 +420,8 @@ impl App {
                     let pad = if compact { 84.0 } else { 108.0 };
                     if self.live == Live::Lyric {
                         let text = f.fit(self.lyric_text().unwrap_or(""), font_sz, true, (x1 - x0 - pad).max(40.0));
-                        f.text_center(cx, text_y, font_sz, true, WHITE, a, &text);
+                        let x = cx - f.width(&text, font_sz, true) / 2.0;
+                        f.text_sung(x, text_y, font_sz, true, a, 0.42, self.sung(), &text);
                     } else if compact && self.has_active_lyrics() {
                         let fallback = if self.info.title.is_empty() { "♪  Instrumental" } else { &self.info.title };
                         let text = f.fit(fallback, 11.0, false, (x1 - x0 - pad).max(40.0));
@@ -452,9 +457,57 @@ impl App {
         let y = (ch - size) / 2.0;
         let r = (size * 0.3).clamp(4.0, 6.0);
         let pad_x = if ch < 26.0 { 10.0 } else { 12.0 };
-        match &self.info.art {
-            Some(art) => f.image(&art.image, x0 + pad_x, y, size, r, a),
-            None => f.art_placeholder(x0 + pad_x, y, size, r, a),
+        self.cover(f, x0 + pad_x, y, size, r, a);
+    }
+
+    /// The album cover, turning over from the previous one right after a track change.
+    fn cover(&self, f: &mut Frame, x: f32, y: f32, size: f32, r: f32, a: f32) {
+        let mut art = self.info.art.as_ref();
+        let mut turn = 1.0;
+        if let Some((before, since)) = &self.flip {
+            let e = (since.elapsed().as_secs_f32() / FLIP).clamp(0.0, 1.0);
+            let e = e * e * (3.0 - 2.0 * e);
+            turn = (e * std::f32::consts::PI).cos().abs().max(0.03);
+            if e < 0.5 {
+                art = before.as_ref();
+            }
+        }
+        match art {
+            Some(art) if turn < 0.999 => f.image_turned(&art.image, x, y, size, r, a, turn),
+            Some(art) => f.image(&art.image, x, y, size, r, a),
+            None => f.art_placeholder(x, y, size, r, a * turn),
+        }
+    }
+
+    /// Soft light in the colors of the cover, behind the music tab. Breathes with the bass.
+    fn draw_aurora(&mut self, f: &mut Frame, x0: f32, x1: f32, h: f32, a: f32) {
+        let Some(art) = self.info.art.clone() else { return };
+        let (w, tall) = (((x1 - x0 + 60.0) * f.s) as u32, ((h + 24.0) * f.s) as u32);
+        let fresh = self.aurora.as_ref().is_some_and(|(of, width, _)| Arc::ptr_eq(of, &art) && *width == w);
+        if !fresh {
+            let Some(mut pm) = sk::Pixmap::new(w, tall) else { return };
+            let (kx, ky) = (w as f32 / art.glow.width() as f32, tall as f32 / art.glow.height() as f32);
+            let shader = sk::Pattern::new(
+                art.glow.as_ref(),
+                sk::SpreadMode::Pad,
+                sk::FilterQuality::Bicubic,
+                1.0,
+                sk::Transform::from_scale(kx, ky),
+            );
+            if let Some(all) = sk::Rect::from_xywh(0.0, 0.0, w as f32, tall as f32) {
+                pm.fill_rect(all, &sk::Paint { shader, ..Default::default() }, sk::Transform::identity(), None);
+            }
+            self.aurora = Some((art, w, pm));
+        }
+        let Some((_, _, pm)) = &self.aurora else { return };
+        let bass = audio::levels().filter(|_| self.info.playing).map_or(0.35, |l| l[0]);
+        let t = self.started.elapsed().as_secs_f32();
+        let (dx, dy) = ((t * 0.23).sin() * 28.0, (t * 0.31).cos() * 11.0);
+        let at = sk::Transform::from_row(1.0 / f.s, 0.0, 0.0, 1.0 / f.s, x0 - 30.0 + dx, -12.0 + dy);
+        let glow = a * (0.30 + 0.16 * bass);
+        let shader = sk::Pattern::new(pm.as_ref(), sk::SpreadMode::Pad, sk::FilterQuality::Nearest, glow, at);
+        if let Some(p) = rrect(x0 - EAR, 0.0, x1 - x0 + 2.0 * EAR, h + 9.0, 0.0) {
+            f.paint(&p, &sk::Paint { shader, anti_alias: false, ..Default::default() });
         }
     }
 
@@ -462,6 +515,8 @@ impl App {
     fn draw_equalizer(&self, f: &mut Frame, right: f32, cy: f32, a: f32) {
         const SPEED: [f32; 4] = [7.3, 9.1, 6.2, 8.4];
         const PHASE: [f32; 4] = [0.0, 1.9, 3.3, 4.6];
+        const ORDER: [usize; 4] = [1, 0, 2, 3]; // bass next to the middle looks balanced
+        let heard = audio::levels();
         let t = self.started.elapsed().as_secs_f32();
         let color = self.accent();
         let compact = cy < 13.0;
@@ -470,7 +525,9 @@ impl App {
         let bar_w = if compact { 2.5 } else { 3.0 };
         let step = if compact { 4.6 } else { 5.5 };
         for i in 0..4 {
-            let amp = if self.info.playing {
+            let amp = if let (Some(levels), true) = (heard, self.info.playing) {
+                0.12 + 0.88 * levels[ORDER[i]]
+            } else if self.info.playing {
                 let v = (t * SPEED[i] + PHASE[i]).sin() * 0.6 + (t * SPEED[i] * 1.7 + PHASE[i] * 2.0).sin() * 0.4;
                 0.3 + 0.7 * (v * 0.5 + 0.5)
             } else {
@@ -714,11 +771,10 @@ impl App {
     }
 
     fn art(&self, c: &mut Ctx, x: f32, y: f32, size: f32, r: f32) {
-        match &self.info.art {
-            Some(art) => c.f.image(&art.image, x, y, size, r, c.a),
-            None => c.f.art_placeholder(x, y, size, r, c.a),
+        self.cover(c.f, x, y, size, r, c.a);
+        if self.flip.is_none() {
+            c.f.stroke(rrect(x, y, size, size, r), 1.0, WHITE, 0.10 * c.a);
         }
-        c.f.stroke(rrect(x, y, size, size, r), 1.0, WHITE, 0.10 * c.a);
     }
 
     fn controls(&self, c: &mut Ctx, xs: [f32; 4], cy: f32) {
@@ -880,7 +936,13 @@ impl App {
             let fade = ((mid - 52.0) / 18.0).clamp(0.0, 1.0) * ((160.0 - mid) / 18.0).clamp(0.0, 1.0);
             for (k, row) in lines.iter().enumerate() {
                 let baseline = top + 14.0 + k as f32 * LYRIC_ROW;
-                c.f.text(col_x, baseline, 13.5, true, WHITE, a * alpha * fade, row);
+                if current == Some(i) {
+                    // a wrapped line is sung row by row
+                    let part = (self.sung() * lines.len() as f32 - k as f32).clamp(0.0, 1.0);
+                    c.f.text_sung(col_x, baseline, 13.5, true, a * fade, 0.46, part, row);
+                } else {
+                    c.f.text(col_x, baseline, 13.5, true, WHITE, a * alpha * fade, row);
+                }
             }
             if fade > 0.5 {
                 c.hit(Action::SeekLine(i), col_x - 6.0, top - 3.0, col_w + 12.0, bottom - top + 6.0);

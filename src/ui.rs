@@ -195,6 +195,36 @@ impl Frame<'_> {
         }
     }
 
+    /// Same as `image`, squeezed to `turn` (0..1) of its width around the middle, like a turning card.
+    #[allow(clippy::too_many_arguments)]
+    pub fn image_turned(&mut self, img: &sk::Pixmap, x: f32, y: f32, size: f32, r: f32, a: f32, turn: f32) {
+        let k = size / img.width() as f32;
+        let (w, left) = (size * turn, x + size * (1.0 - turn) / 2.0);
+        let ts = sk::Transform::from_row(k * turn, 0.0, 0.0, k, left, y);
+        let shader = sk::Pattern::new(img.as_ref(), sk::SpreadMode::Pad, sk::FilterQuality::Bilinear, a, ts);
+        let paint = sk::Paint { shader, anti_alias: true, ..Default::default() };
+        if let Some(p) = rrect(left, y, w, size, r) {
+            self.paint(&p, &paint);
+        }
+    }
+
+    /// Text that fills with light from left to right; `frac` is how much has been sung.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_sung(&mut self, x: f32, baseline: f32, size: f32, bold: bool, a: f32, dim: f32, frac: f32, t: &str) {
+        const EDGE: f32 = 16.0; // softness of the moving edge
+        let total = self.width(t, size, bold);
+        let lit = -EDGE + (total + 2.0 * EDGE) * frac.clamp(0.0, 1.0);
+        let mut pen = x;
+        let mut buf = [0u8; 4];
+        for ch in t.chars() {
+            let ch = ch.encode_utf8(&mut buf);
+            let w = self.width(ch, size, bold);
+            let k = ((lit - (pen - x + w / 2.0)) / EDGE + 0.5).clamp(0.0, 1.0);
+            self.text(pen, baseline, size, bold, WHITE, a * (dim + (1.0 - dim) * k), ch);
+            pen += w;
+        }
+    }
+
     /// Draws an arbitrary aspect ratio image, fitted into a `size` box centered at (cx, cy).
     #[allow(clippy::too_many_arguments)]
     pub fn image_fit(&mut self, img: &sk::Pixmap, cx: f32, cy: f32, size: f32, r: f32, a: f32) {
