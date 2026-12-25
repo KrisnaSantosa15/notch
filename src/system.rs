@@ -621,6 +621,23 @@ pub fn play_sound(sound: Sound) {
     }
 }
 
+fn parts(t: &SYSTEMTIME) -> [u16; 6] {
+    [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond]
+}
+
+/// Year, month, day, hour, minute, second on the clock of this PC.
+pub fn local_now() -> [u16; 6] {
+    parts(&unsafe { windows::Win32::System::SystemInformation::GetLocalTime() })
+}
+
+/// The same fields in UTC, using the daylight saving rule that applies on that date.
+pub fn local_to_utc(t: [u16; 6]) -> Option<[u16; 6]> {
+    let local = SYSTEMTIME { wYear: t[0], wMonth: t[1], wDay: t[2], wHour: t[3], wMinute: t[4], wSecond: t[5], ..Default::default() };
+    let mut utc = SYSTEMTIME::default();
+    unsafe { windows::Win32::System::Time::TzSpecificLocalTimeToSystemTime(None, &local, &mut utc).ok()? };
+    Some(parts(&utc))
+}
+
 /// GET a URL as text, giving up after 10 s so a stalled connection can't hang the caller forever.
 pub fn http_get(client: &windows::Web::Http::HttpClient, url: &str) -> Option<String> {
     use windows::Foundation::{AsyncStatus, Uri};
