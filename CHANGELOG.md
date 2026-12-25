@@ -4,6 +4,8 @@ All notable changes to Notch are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
 ### Added
 - **Liquid motion.** The panel bows as it opens, the pill swells under the cursor, and a second activity pinches off into its own bubble like a drop.
 - **A real equalizer.** The bars follow the sound your PC is playing instead of a fixed animation. Turn it off with `audio_reactive = false`.
@@ -132,6 +134,7 @@ First public release.
 - Auto-hide during games, fullscreen video and presentations.
 - Start with Windows.
 
+[0.7.0]: https://github.com/KrisnaSantosa15/notch/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/KrisnaSantosa15/notch/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KrisnaSantosa15/notch/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/KrisnaSantosa15/notch/compare/v0.5.0...v0.5.1
