@@ -201,7 +201,7 @@ impl App {
         if !self.animating {
             self.animating = true;
             self.last_frame = Instant::now();
-            unsafe { SetTimer(self.hwnd, TIMER_ANIM, 15, None) };
+            frames::run(true);
         }
     }
 
@@ -246,6 +246,13 @@ impl App {
         self.drag_in || ringing || popping
     }
 
+    /// A last frame can still be queued after the motion ends; ignore it.
+    pub(crate) fn on_frame(&mut self) {
+        if self.animating {
+            self.animate();
+        }
+    }
+
     fn animate(&mut self) {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.05);
@@ -265,9 +272,7 @@ impl App {
                 s.snap();
             }
             self.animating = false;
-            unsafe {
-                let _ = KillTimer(self.hwnd, TIMER_ANIM);
-            }
+            frames::run(false);
         }
         self.render();
     }
@@ -921,7 +926,6 @@ impl App {
 
     pub(crate) fn on_timer(&mut self, id: usize) {
         match id {
-            TIMER_ANIM => self.animate(),
             TIMER_LIVE => self.redraw(),
             TIMER_TICK => self.on_tick(),
             TIMER_CARET => {

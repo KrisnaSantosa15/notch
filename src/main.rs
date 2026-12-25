@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod events;
+mod frames;
 mod lyrics;
 mod media;
 mod shelf;
@@ -50,13 +51,13 @@ const WM_APP_TRAY: u32 = WM_APP + 3;
 const WM_APP_UPDATE: u32 = WM_APP + 4;
 const WM_APP_THUMB: u32 = WM_APP + 5;
 const WM_APP_WIDGET: u32 = WM_APP + 6;
+const WM_APP_FRAME: u32 = WM_APP + 7;
 const WM_MOUSELEAVE: u32 = 0x02A3; // not exported by WindowsAndMessaging module
 const PBT_APMPOWERSTATUSCHANGE: usize = 0x0A;
 const HOTKEY_TOGGLE: i32 = 100;
 const HOTKEY_ESC: i32 = 101;
 const HOTKEY_PIN: i32 = 102;
 
-const TIMER_ANIM: usize = 1;
 const TIMER_TICK: usize = 2;
 const TIMER_BLINK: usize = 3;
 const TIMER_CLOSE: usize = 4;
@@ -502,6 +503,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER => {
             with_app(|a| a.on_timer(wp.0));
         }
+        WM_APP_FRAME => {
+            with_app(|a| a.on_frame());
+            frames::done();
+        }
         WM_APP_MEDIA => {
             with_app(|a| a.on_media());
         }
@@ -753,6 +758,7 @@ fn main() -> Result<()> {
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); // glass window appears automatically when the notch opens
         SetTimer(hwnd, TIMER_TICK, 1000, None);
+        frames::init(hwnd.0 as isize, WM_APP_FRAME);
         system::register_volume_notify(hwnd, WM_APP_KEY);
         let _ = RegisterHotKey(hwnd, HOTKEY_TOGGLE, HOT_KEY_MODIFIERS(toggle_mods), toggle_vk);
         let _ = RegisterHotKey(hwnd, HOTKEY_PIN, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'P' as u32);
@@ -779,5 +785,35 @@ fn lyrics_of(slot: &media::LyricsSlot) -> Option<&Arc<lyrics::Lyrics>> {
     match &slot.state {
         media::LyricsState::Found(l) => Some(l),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Spring;
+
+    /// Position after `secs`, stepped the way `animate` does at a given frame rate.
+    fn spring_at(fps: f32, secs: f32) -> f32 {
+        let mut s = Spring::new(0.0);
+        s.to = 100.0;
+        let dt = 1.0 / fps;
+        let steps = (dt * 240.0).ceil().max(1.0);
+        for _ in 0..(secs * fps).round() as u32 {
+            for _ in 0..steps as u32 {
+                s.step(dt / steps, 0.88);
+            }
+        }
+        s.x
+    }
+
+    #[test]
+    fn motion_does_not_depend_on_refresh_rate() {
+        for secs in [0.1, 0.2, 0.4] {
+            let reference = spring_at(60.0, secs);
+            for fps in [120.0, 180.0, 240.0] {
+                let x = spring_at(fps, secs);
+                assert!((x - reference).abs() < 2.0, "{fps} fps at {secs}s: {x} vs {reference}");
+            }
+        }
     }
 }
