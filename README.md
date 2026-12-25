@@ -37,6 +37,9 @@
 - **Dynamic Island (Closed Notch)**:
   - **Ambient Media**: Live music visualizer, album art, and synchronized scrolling lyrics.
   - **Focus Timer**: Pomodoro countdown ring with glowing bottom-rim progress.
+  - **Meeting Countdown**: Announces the next meeting from your calendar and joins Meet, Zoom, Teams and others with one click.
+  - **Live Activities**: Any script can show its progress in the notch ([how](#live-activities-for-scripts)).
+  - **Downloads**: A finished download appears in the notch, ready to open, drag out or keep on the Shelf.
   - **Satellite Bubble**: Detached island bubble when timer and music run concurrently.
   - **Quick HUD**: Instant volume, Caps Lock, battery status, and hardware privacy dots (camera/mic).
   - **Ambient Underglow**: Soft diffused aurora glow matching album art colors during playback.
@@ -45,7 +48,7 @@
   - **Music**: Track info, playback controls, seekbar, and synchronized line-tap lyrics ([LRCLIB](https://lrclib.net)).
   - **Focus**: Pomodoro countdown (15/25/45/60 min) with live finish estimation and accent color matching.
   - **Shelf**: Staging ground for dragging files onto the notch and retrieving them later.
-  - **Tasks**: Quick to-do list with natural time parsing (`Stand-up 09:30`) and overdue alerts.
+  - **Tasks**: Quick to-do list with natural time parsing (`Stand-up 09:30`, `Stand-up every weekday 09:30`), snooze and overdue alerts.
   - **Settings**: In-app controls for theme accents, tab visibility, system behaviors, and reset to defaults.
 
 - **Engineering**:
@@ -94,6 +97,36 @@ Configure Notch directly from the built-in **Settings** tab.
 
 For advanced customization, Notch reads `%APPDATA%\Notch\config.toml` (dimensions, auto-close delay, and behavior toggles).
 
+### Connect your calendar
+
+Copy the private iCal link of your calendar, then open **Settings → More** and click **Calendar**. In Google Calendar the link is under *Settings → your calendar → Integrate calendar → Secret address in iCal format*. Treat it like a password: anyone who has it can read your calendar.
+
+---
+
+## Live Activities for Scripts
+
+While Notch is running, any script or program can show what it is doing:
+
+```powershell
+notch live "Build" 40     # title and percent; leave the percent out for a spinner
+notch done "Build"        # or: notch fail "Build"
+```
+
+If `notch` is not on your `PATH`, use the full path to `notch.exe`. This PowerShell function wraps any command:
+
+```powershell
+function live {
+    $command, $rest = $args
+    notch live "$args"
+    & $command @rest
+    if ($LASTEXITCODE) { notch fail "$args" } else { notch done "$args" }
+}
+
+live cargo build --release
+```
+
+Nothing listens on the network, and a message can only change what the notch shows.
+
 ---
 
 ## Testing
@@ -107,7 +140,7 @@ cargo test -- --ignored    # includes live LRCLIB network test
 
 ## Privacy
 
-No account, analytics or telemetry. Notch only goes online to fetch synced lyrics (while lyrics are on) and to check GitHub for updates once at startup. See [PRIVACY.md](PRIVACY.md).
+No account, analytics or telemetry. Notch only goes online to fetch synced lyrics (while lyrics are on), to read a calendar you connect, and to check GitHub for updates once at startup. See [PRIVACY.md](PRIVACY.md).
 
 ## License
 

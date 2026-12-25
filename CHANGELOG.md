@@ -4,6 +4,17 @@ All notable changes to Notch are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+- **Meeting countdown.** Connect a calendar with its private iCal link (Google, Outlook, iCloud and others): copy the link, then click Calendar in Settings → More. The notch announces a meeting ten minutes ahead, counts down the last two, and joins Google Meet, Zoom, Teams, Webex, Whereby or Jitsi with one click. The next meeting also sits on top of the Tasks tab.
+- **Live activities for scripts.** `notch live "Build" 40`, `notch done "Build"` and `notch fail "Build"` show progress, success or failure in the closed notch, from any script or program.
+- **Repeating reminders.** End a task with `every day 09:30`, `every weekday 09:30` or `every mon 9am`. Indonesian works too: `tiap hari jam 7.00`, `setiap hari kerja 16:00`.
+- Reminders have buttons: mark as done, or ring again in 10 minutes.
+- Settings has a second page with switches for the calendar, downloads, scripts and the equalizer.
+
+### Changed
+- Hovering a reminder keeps it on screen instead of opening the notch, so its buttons can be used. Click beside them to open it.
+- "Reset" in Settings keeps the calendar link.
+
 ## [0.7.0] - 2026-12-25
 
 ### Added
