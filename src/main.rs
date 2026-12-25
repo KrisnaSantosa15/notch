@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod downloads;
 mod events;
 mod frames;
 mod liquid;
@@ -54,6 +55,7 @@ const WM_APP_UPDATE: u32 = WM_APP + 4;
 const WM_APP_THUMB: u32 = WM_APP + 5;
 const WM_APP_WIDGET: u32 = WM_APP + 6;
 const WM_APP_FRAME: u32 = WM_APP + 7;
+const WM_APP_DOWNLOAD: u32 = WM_APP + 8;
 const WM_MOUSELEAVE: u32 = 0x02A3; // not exported by WindowsAndMessaging module
 const PBT_APMPOWERSTATUSCHANGE: usize = 0x0A;
 const HOTKEY_TOGGLE: i32 = 100;
@@ -130,6 +132,8 @@ enum Action {
     ClipRemove(usize),
     ClipClear,
     OpenUpdate,
+    DownloadOpen,
+    DownloadShelf,
     TogglePin,
     SettingsAccent(usize),
     SettingsToggleSound,
@@ -160,6 +164,7 @@ enum Live {
     Hud(Hud),
     Alert,
     Reminder,
+    Download,
     Timer,
     Welcome,
     Lyric,
@@ -283,6 +288,8 @@ struct App {
     started: Instant,
     live: Live,
     live_since: Instant,
+    /// When the current lyric line appeared; only the words fade, not the cover beside them.
+    line_since: Instant,
     tick: u32,
     blink: bool,
     happy_until: Option<Instant>,
@@ -296,6 +303,8 @@ struct App {
     alert: bool,
     /// Task text and its time label while a reminder is showing.
     reminder: Option<(String, String)>,
+    /// The file that just finished downloading, and when.
+    download: Option<(String, Instant)>,
     battery: Option<(bool, u8)>,
     privacy: (bool, bool), // (camera_in_use, microphone_in_use)
     stats: (u8, u8),       // (cpu_percent, ram_percent)
@@ -517,6 +526,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.on_frame());
             frames::done();
         }
+        WM_APP_DOWNLOAD => {
+            with_app(|a| a.on_download());
+        }
         WM_APP_MEDIA => {
             with_app(|a| a.on_media());
         }
@@ -703,6 +715,7 @@ fn main() -> Result<()> {
             started: now,
             live: Live::Idle,
             live_since: now - Duration::from_secs(1),
+            line_since: now - Duration::from_secs(1),
             tick: 0,
             blink: false,
             happy_until: None,
@@ -714,6 +727,7 @@ fn main() -> Result<()> {
             hud: None,
             alert: false,
             reminder: None,
+            download: None,
             battery: system::battery(),
             privacy: (false, false),
             stats: (0, system::ram_usage()),
@@ -771,13 +785,16 @@ fn main() -> Result<()> {
             });
         }
 
-        // debug: NOTCH_DEMO=bubble|sparks starts that effect right away
+        // debug: NOTCH_DEMO=bubble|sparks|download:path starts that effect right away
         match std::env::var("NOTCH_DEMO").as_deref() {
             Ok("bubble") => {
                 with_app(|a| {
                     a.focus.toggle();
                     a.retarget();
                 });
+            }
+            Ok(demo) if demo.starts_with("download:") => {
+                with_app(|a| a.show_download(demo[9..].to_string()));
             }
             Ok("sparks") => {
                 with_app(|a| a.celebrate(90));
@@ -788,6 +805,9 @@ fn main() -> Result<()> {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); // glass window appears automatically when the notch opens
         SetTimer(hwnd, TIMER_TICK, 1000, None);
         frames::init(hwnd.0 as isize, WM_APP_FRAME);
+        if with_app(|a| a.config.behavior.download_pill) == Some(true) {
+            downloads::start(hwnd.0 as isize, WM_APP_DOWNLOAD);
+        }
         system::register_volume_notify(hwnd, WM_APP_KEY);
         let _ = RegisterHotKey(hwnd, HOTKEY_TOGGLE, HOT_KEY_MODIFIERS(toggle_mods), toggle_vk);
         let _ = RegisterHotKey(hwnd, HOTKEY_PIN, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'P' as u32);

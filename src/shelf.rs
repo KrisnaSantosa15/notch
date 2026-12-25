@@ -123,6 +123,14 @@ pub fn open(path: &str) {
     }
 }
 
+/// Opens the folder with the file selected.
+pub fn reveal(path: &str) {
+    let args = HSTRING::from(format!("/select,\"{path}\""));
+    unsafe {
+        ShellExecuteW(None, windows::core::w!("open"), windows::core::w!("explorer.exe"), &args, PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
 /// Drags files out of the notch. Blocks until files are dropped (OLE loop).
 pub fn drag_out(hwnd: HWND, paths: &[String]) {
     unsafe {

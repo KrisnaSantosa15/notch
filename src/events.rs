@@ -19,6 +19,8 @@ impl App {
             Live::Alert
         } else if self.reminder.is_some() {
             Live::Reminder
+        } else if self.download.is_some() {
+            Live::Download
         } else if self.welcome_tour {
             Live::Welcome
         } else if self.focus.running() {
@@ -59,6 +61,7 @@ impl App {
             Live::Hud(_) => 300.0,
             Live::Alert => 270.0,
             Live::Reminder => 340.0,
+            Live::Download => 350.0,
             Live::Welcome => 340.0,
             Live::Timer => 236.0,
             Live::Media | Live::Lyric => {
@@ -162,7 +165,7 @@ impl App {
             && !self.has_active_lyrics()
             && !matches!(
                 live,
-                Live::Hud(_) | Live::Alert | Live::Reminder | Live::Welcome | Live::Lyric
+                Live::Hud(_) | Live::Alert | Live::Reminder | Live::Download | Live::Welcome | Live::Lyric
             )
     }
 
@@ -266,11 +269,15 @@ impl App {
         (self.live_since.elapsed().as_secs_f32() / 0.22).min(1.0)
     }
 
+    pub(crate) fn line_alpha(&self) -> f32 {
+        (self.line_since.elapsed().as_secs_f32() / 0.22).min(1.0)
+    }
+
     /// Motion that outlives the springs: drag-in ripples, the ringing reminder bell, the task bell popping in.
     fn still_moving(&self) -> bool {
         let ringing = self.live == Live::Reminder && self.live_since.elapsed().as_secs_f32() < 1.2;
         let popping = self.draft_time_since.is_some_and(|t| t.elapsed().as_secs_f32() < 0.35);
-        self.drag_in || ringing || popping || !self.sparks.is_empty() || self.flip.is_some()
+        self.drag_in || ringing || popping || !self.sparks.is_empty() || self.flip.is_some() || (self.live == Live::Lyric && self.line_alpha() < 1.0)
     }
 
     /// A last frame can still be queued after the motion ends; ignore it.
@@ -357,6 +364,13 @@ impl App {
             }
         }
 
+        if let (true, Some((Action::DownloadOpen, px, py))) = (left_down, self.press) {
+            if (x - px).hypot(y - py) > 5.0 {
+                self.press = None;
+                return self.download.take().map(|(path, _)| vec![path]);
+            }
+        }
+
         let moved = self.mouse_pos.is_none_or(|(px, py)| (px - x).hypot(py - y) > 3.0);
         if moved {
             self.mouse_pos = Some((x, y));
@@ -375,7 +389,7 @@ impl App {
     }
 
     fn open_on_hover(&mut self) {
-        if !self.hovering || self.open || !self.config.behavior.hover_to_open {
+        if !self.hovering || self.open || !self.config.behavior.hover_to_open || self.live == Live::Download {
             return;
         }
         self.hover_ready = true;
@@ -514,6 +528,20 @@ impl App {
                 self.play_sound(system::Sound::Pop);
                 self.focus = Focus::new(m);
                 self.save();
+            }
+            Action::DownloadOpen => {
+                if let Some((path, _)) = self.download.take() {
+                    if downloads::runs_code(&path) {
+                        shelf::reveal(&path);
+                    } else {
+                        shelf::open(&path);
+                    }
+                }
+            }
+            Action::DownloadShelf => {
+                if let Some((path, _)) = self.download.take() {
+                    self.on_drop(vec![path]);
+                }
             }
             Action::ShelfItem(i) => {
                 if let Some(item) = self.shelf.get(i) {
@@ -931,6 +959,23 @@ impl App {
         self.redraw();
     }
 
+    // ---- Downloads -----------------------------------------------------------------------
+
+    pub(crate) fn on_download(&mut self) {
+        // several at once: the latest one is the one being waited for
+        if let Some(path) = downloads::take().pop() {
+            self.show_download(path.to_string_lossy().into_owned());
+        }
+    }
+
+    pub(crate) fn show_download(&mut self, path: String) {
+        self.download = Some((path, Instant::now()));
+        self.live_since = Instant::now();
+        self.play_sound(system::Sound::Drop);
+        self.bump();
+        self.retarget();
+    }
+
     // ---- HUD, power, timers --------------------------------------------------------------
 
     fn show_hud(&mut self, hud: Hud) {
@@ -1042,6 +1087,12 @@ impl App {
         if self.clip_copied.is_some_and(|(_, t)| t.elapsed().as_secs_f32() >= 1.4) {
             self.clip_copied = None;
             dirty = true;
+        }
+
+        // the download pill waits while the cursor is on it
+        if self.download.as_ref().is_some_and(|(_, since)| since.elapsed().as_secs() >= 7) && !self.hovering {
+            self.download = None;
+            self.retarget();
         }
 
         // task reminder
@@ -1189,9 +1240,7 @@ impl App {
         let line = lyrics.index_at(pos);
         if line != self.lyric_line {
             self.lyric_line = line;
-            if self.live == Live::Lyric {
-                self.live_since = Instant::now(); // new line fades in
-            }
+            self.line_since = Instant::now(); // new line fades in
             self.retarget();
         }
         if self.info.playing {

@@ -131,10 +131,12 @@ impl Meter {
         for b in 0..BANDS {
             let lo = ((EDGES[b] / hz).round() as usize).clamp(1, N / 2 - 1);
             let hi = ((EDGES[b + 1] / hz).round() as usize).clamp(lo + 1, N / 2);
-            let energy: f32 = (lo..hi).map(|k| re[k] * re[k] + im[k] * im[k]).sum::<f32>() / (hi - lo) as f32;
+            let energy: f32 = (lo..hi).map(|k| re[k] * re[k] + im[k] * im[k]).sum::<f32>();
             let amp = energy.sqrt() / N as f32 * 4.0;
-            self.peak[b] = (self.peak[b] * 0.997).max(amp).max(0.0015);
-            let want = (amp / self.peak[b]).clamp(0.0, 1.0).powf(0.75);
+            self.peak[b] = (self.peak[b] * 0.998).max(amp).max(0.002);
+            // ears are logarithmic: show the top RANGE decibels below the recent peak
+            const RANGE: f32 = 24.0;
+            let want = (1.0 + 20.0 * (amp / self.peak[b]).max(1e-6).log10() / RANGE).clamp(0.0, 1.0);
             // rise at once, fall gently
             let k = if want > self.level[b] { 0.65 } else { 0.16 };
             self.level[b] += (want - self.level[b]) * k;
@@ -192,9 +194,32 @@ mod tests {
             for _ in 0..20 {
                 out = meter.update(&tone(hz));
             }
-            let loudest = (0..BANDS).max_by(|a, b| out[*a].total_cmp(&out[*b])).unwrap();
-            assert_eq!(loudest, band, "{hz} Hz gave {out:?}");
+            assert!(out[band] > 0.95, "{hz} Hz gave {out:?}");
+            // the window leaks a little into the next band, but no further
+            let far = (0..BANDS).filter(|b| b.abs_diff(band) > 1).map(|b| out[b]).fold(0.0, f32::max);
+            assert!(far < 0.4, "{hz} Hz gave {out:?}");
         }
+    }
+
+    /// Needs something playing: `cargo test hears -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn hears_the_speakers() {
+        listen(true);
+        let mut top = [0f32; BANDS];
+        for i in 0..60 {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Some(now) = levels() {
+                top = std::array::from_fn(|b| top[b].max(now[b]));
+                if i % 4 == 0 {
+                    println!("{now:.2?}");
+                }
+            } else {
+                println!("not listening");
+            }
+        }
+        listen(false);
+        assert!(top.iter().any(|v| *v > 0.2), "heard nothing: {top:?}");
     }
 
     #[test]

@@ -136,6 +136,23 @@ impl Frame<'_> {
         "…".into()
     }
 
+    /// Truncates a file name in the middle, so its extension stays visible.
+    pub fn fit_name(&mut self, t: &str, size: f32, bold: bool, max: f32) -> String {
+        if self.width(t, size, bold) <= max {
+            return t.to_string();
+        }
+        let chars: Vec<char> = t.chars().collect();
+        let tail: String = chars[chars.len().saturating_sub(8)..].iter().collect();
+        let mut head = chars[..chars.len().saturating_sub(8)].to_vec();
+        while head.pop().is_some() {
+            let s = head.iter().collect::<String>().trim_end().to_string() + "…" + &tail;
+            if self.width(&s, size, bold) <= max {
+                return s;
+            }
+        }
+        self.fit(t, size, bold, max)
+    }
+
     /// Progress ring: full dim track, then colored arc starting from 12 o'clock.
     #[allow(clippy::too_many_arguments)]
     pub fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, frac: f32, rgb: [u8; 3], a: f32) {

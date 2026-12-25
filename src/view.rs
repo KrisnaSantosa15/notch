@@ -325,6 +325,42 @@ impl App {
                 let text = f.fit(&text, 12.0, true, label_x - (left + 16.0));
                 f.text(left + 16.0, 21.0, 12.0, true, WHITE, a, &text);
             }
+            Live::Download => {
+                let Some((path, since)) = &self.download else { return };
+                let accent = self.accent();
+                // the arrow drops into the tray and settles
+                let e = (since.elapsed().as_secs_f32() / 0.5).clamp(0.0, 1.0);
+                let drop = (1.0 - e).powi(3) * -12.0;
+                f.icon(Icon::Tray, left, cy + drop, 14.0, accent, a);
+
+                let label = if downloads::runs_code(path) { "Show" } else { "Open" };
+                let bw = f.width(label, 11.5, true) + 20.0;
+                let bx = right + 6.0 - bw;
+                let hot = self.hover == Some(Action::DownloadOpen);
+                f.fill(rrect(bx, cy - 10.0, bw, 20.0, 10.0), if hot { WHITE } else { accent }, a);
+                f.text_center(bx + bw / 2.0, cy + 4.0, 11.5, true, BLACK, a, label);
+
+                let sx = bx - 18.0;
+                if self.config.tabs.shelf {
+                    let on = self.hover == Some(Action::DownloadShelf);
+                    f.circle(sx, cy, 10.0, WHITE, if on { 0.24 } else { 0.12 } * a);
+                    f.icon(Icon::Plus, sx, cy, 9.5, WHITE, a);
+                }
+                let text_x = left + 16.0;
+                // the name waits for the pill to make room
+                let room = (((x1 - x0) / self.w.to - 0.86) / 0.12).clamp(0.0, 1.0);
+                let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+                let name = f.fit_name(name, 12.5, true, self.w.to - 22.0 - 16.0 - 16.0 - bw - 40.0);
+                f.text(text_x, cy + 4.5, 12.5, true, WHITE, a * room, &name);
+                if self.config.tabs.shelf {
+                    if let Some(r) = sk::Rect::from_xywh(sx - 11.0, cy - 11.0, 22.0, 22.0) {
+                        hits.push((Action::DownloadShelf, r));
+                    }
+                }
+                if let Some(r) = sk::Rect::from_xywh(x0, 0.0, x1 - x0, ch) {
+                    hits.push((Action::DownloadOpen, r));
+                }
+            }
             Live::Welcome => {
                 let t = self.started.elapsed().as_secs_f32();
 
@@ -419,9 +455,9 @@ impl App {
                     let text_y = cy + font_sz * 0.36;
                     let pad = if compact { 84.0 } else { 108.0 };
                     if self.live == Live::Lyric {
-                        let text = f.fit(self.lyric_text().unwrap_or(""), font_sz, true, (x1 - x0 - pad).max(40.0));
+                        let text = f.fit(self.lyric_text().unwrap_or(""), font_sz, true, (self.w.to - pad).max(40.0));
                         let x = cx - f.width(&text, font_sz, true) / 2.0;
-                        f.text_sung(x, text_y, font_sz, true, a, 0.42, self.sung(), &text);
+                        f.text_sung(x, text_y, font_sz, true, a * self.line_alpha(), 0.42, self.sung(), &text);
                     } else if compact && self.has_active_lyrics() {
                         let fallback = if self.info.title.is_empty() { "♪  Instrumental" } else { &self.info.title };
                         let text = f.fit(fallback, 11.0, false, (x1 - x0 - pad).max(40.0));

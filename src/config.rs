@@ -128,6 +128,8 @@ pub struct BehaviorConfig {
     pub auto_slim_maximized: bool,
     /// Whether to play subtle tactile sound effects on interactions (default: true)
     pub sound_effects: bool,
+    /// Whether a finished download appears in the closed notch (default: true)
+    pub download_pill: bool,
     /// Whether the equalizer follows the sound your PC is playing (default: true)
     pub audio_reactive: bool,
     /// Global shortcut to toggle the notch open/closed (default: "Win+Alt+N")
@@ -143,6 +145,7 @@ impl Default for BehaviorConfig {
             auto_hide_fullscreen: true,
             auto_slim_maximized: true,
             sound_effects: true,
+            download_pill: true,
             audio_reactive: true,
             toggle_hotkey: "Win+Alt+N".to_string(),
         }
@@ -280,6 +283,9 @@ auto_slim_maximized = true
 
 # Whether to play subtle tactile sound effects on interactions (e.g. Pomodoro, shelf, tasks)
 sound_effects = true
+
+# Whether a finished download appears in the closed notch, ready to open or drag
+download_pill = true
 
 # Whether the equalizer moves with the sound your PC is playing (speakers only, never the microphone)
 audio_reactive = true
