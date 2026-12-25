@@ -4,6 +4,8 @@ All notable changes to Notch are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
 ### Added
 - **Meeting countdown.** Connect a calendar with its private iCal link (Google, Outlook, iCloud and others): copy the link, then click Calendar in Settings → More. The notch announces a meeting ten minutes ahead, counts down the last two, and joins Google Meet, Zoom, Teams, Webex, Whereby or Jitsi with one click. The next meeting also sits on top of the Tasks tab.
 - **Live activities for scripts.** `notch live "Build" 40`, `notch done "Build"` and `notch fail "Build"` show progress, success or failure in the closed notch, from any script or program.
@@ -145,6 +147,7 @@ First public release.
 - Auto-hide during games, fullscreen video and presentations.
 - Start with Windows.
 
+[0.8.0]: https://github.com/KrisnaSantosa15/notch/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/KrisnaSantosa15/notch/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/KrisnaSantosa15/notch/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KrisnaSantosa15/notch/compare/v0.5.1...v0.6.0
