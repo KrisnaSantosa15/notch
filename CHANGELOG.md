@@ -4,6 +4,18 @@ All notable changes to Notch are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+- **Liquid motion.** The panel bows as it opens, the pill swells under the cursor, and a second activity pinches off into its own bubble like a drop.
+- **A real equalizer.** The bars follow the sound your PC is playing instead of a fixed animation. Turn it off with `audio_reactive = false`.
+- **Cover light.** The Music tab glows in the colors of the album cover and breathes with the bass. Covers turn over when the track changes.
+- **Sung lyrics.** The current line fills with light as it is sung, in the pill and in the panel.
+- **Download pill.** A finished download appears in the closed notch: open it, drag it out, or add it to the Shelf. Programs are shown in their folder, never run. Turn it off with `download_pill = false`.
+- Sparks when a Focus session or a task is finished.
+- Notch keeps its motion plain when "Animation effects" is off in Windows.
+
+### Fixed
+- The cover and equalizer no longer flash each time the lyric line changes.
+
 ## [0.6.1] - 2026-12-25
 
 ### Changed

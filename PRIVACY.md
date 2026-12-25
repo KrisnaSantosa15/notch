@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: October 28, 2026_
+_Last updated: December 25, 2026_
 
 Notch is a desktop app that runs entirely on your PC. It has no account, no analytics, no telemetry and no ads. The developer does not collect, store or receive any of your data.
 
@@ -23,6 +23,8 @@ Notch reads the following locally to show it in the notch. None of it is sent an
 
 - **Media:** the title, artist, artwork and playback position of whatever Windows reports as playing (System Media Transport Controls).
 - **Camera and microphone status:** whether an app is currently using them, read from Windows' privacy settings. Notch never opens or records from the camera or microphone.
+- **Sound level:** while music plays, the equalizer listens to what your speakers play, never to the microphone. The sound is reduced to four loudness values in memory and is not recorded or saved. Turn it off with `audio_reactive = false` in `config.toml`.
+- **Downloads folder:** the names of files that finish downloading, so Notch can offer to open them. It does not read their contents. Turn it off with `download_pill = false`.
 - **System status:** CPU and memory usage, battery and charging state, volume, Caps Lock and keyboard layout.
 - **Fullscreen detection:** the size of the window in front, so Notch can hide during games, video and presentations. It does not read window contents.
 - **Clipboard:** only when you paste into the task field yourself, or while the optional **Clips** tab is turned on in Settings (up to 30 text entries kept in memory only, never saved to disk).
