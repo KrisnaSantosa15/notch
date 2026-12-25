@@ -14,6 +14,10 @@ All notable changes to Notch are listed here. The format follows [Keep a Changel
 - Optional **Clips** tab (off by default in Settings) keeping your last 30 copied text items in memory only, with URL/code badges and click-to-copy.
 - GitHub Actions CI workflow (`clippy` and tests on every push and PR) and tag-version verification on release.
 
+### Changed
+- Animations follow the monitor's refresh rate instead of stopping at about 64 fps. On a 180 Hz display the panel now opens at about 177 fps.
+- Release builds use `opt-level = 3`. Drawing the open panel takes about 5 ms instead of 30 ms, for a binary that is 0.3 MB larger.
+
 ### Fixed
 - Tray icon is automatically restored when Windows Explorer restarts (`TaskbarCreated`).
 - Typing or pasting emoji (UTF-16 surrogate pairs) into tasks now works.
