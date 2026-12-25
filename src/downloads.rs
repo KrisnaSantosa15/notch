@@ -2,15 +2,20 @@
 //! the end, so watching the Downloads folder for that rename is enough. Costs nothing while idle.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Mutex;
 use windows::core::{Result, HSTRING};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_OPERATION_ABORTED, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::IO::CancelIoEx;
 use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 static DONE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static WANTED: AtomicBool = AtomicBool::new(false);
+/// Handle of the folder while it is being watched.
+static FOLDER: AtomicIsize = AtomicIsize::new(0);
 
 /// Names browsers use while a file is still coming in.
 const PARTIAL: [&str; 5] = ["crdownload", "part", "partial", "opdownload", "download"];
@@ -37,9 +42,24 @@ pub fn take() -> Vec<PathBuf> {
 
 /// Posts `msg` to the window after each finished download.
 pub fn start(hwnd: isize, msg: u32) {
-    std::thread::spawn(move || {
-        let _ = watch(hwnd, msg);
-    });
+    if !WANTED.swap(true, Ordering::SeqCst) && FOLDER.load(Ordering::SeqCst) == 0 {
+        std::thread::spawn(move || {
+            if watch(hwnd, msg).is_err() {
+                WANTED.store(false, Ordering::SeqCst);
+            }
+        });
+    }
+}
+
+/// Stops watching the folder altogether.
+pub fn stop() {
+    WANTED.store(false, Ordering::SeqCst);
+    let folder = FOLDER.load(Ordering::SeqCst);
+    if folder != 0 {
+        unsafe {
+            let _ = CancelIoEx(HANDLE(folder as _), None);
+        }
+    }
 }
 
 fn folder() -> Result<PathBuf> {
@@ -65,12 +85,16 @@ fn watch(hwnd: isize, msg: u32) -> Result<()> {
         )?;
         let mut buf = vec![0u32; 4096]; // the API wants 4-byte alignment
         let mut before = None;
-        loop {
+        FOLDER.store(handle.0 as isize, Ordering::SeqCst);
+        while WANTED.load(Ordering::SeqCst) {
             let mut got = 0;
             let size = (buf.len() * 4) as u32;
             if let Err(e) = ReadDirectoryChangesW(handle, buf.as_mut_ptr() as *mut _, size, false, FILE_NOTIFY_CHANGE_FILE_NAME, Some(&mut got), None, None) {
-                let _ = CloseHandle(handle);
-                return Err(e);
+                if e.code() == ERROR_OPERATION_ABORTED.to_hresult() {
+                    continue; // switched off, unless it was switched straight back on
+                }
+                WANTED.store(false, Ordering::SeqCst);
+                break;
             }
             let names = parse(std::slice::from_raw_parts(buf.as_ptr() as *const u8, got as usize));
             let done = finished(&names, &mut before);
@@ -80,7 +104,10 @@ fn watch(hwnd: isize, msg: u32) -> Result<()> {
             DONE.lock().unwrap().extend(done.into_iter().map(|n| dir.join(n)));
             let _ = PostMessageW(HWND(hwnd as _), msg, WPARAM(0), LPARAM(0));
         }
+        FOLDER.store(0, Ordering::SeqCst);
+        let _ = CloseHandle(handle);
     }
+    Ok(())
 }
 
 /// Reads the FILE_NOTIFY_INFORMATION chain: next offset, action, name length in bytes, UTF-16 name.
