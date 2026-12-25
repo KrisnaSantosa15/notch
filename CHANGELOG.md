@@ -4,6 +4,14 @@ All notable changes to Notch are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-25
+
+### Changed
+- Animations follow the monitor's refresh rate instead of stopping at about 64 fps. On a 180 Hz display the panel now opens at about 177 fps.
+- Release builds use `opt-level = 3`. Drawing the open panel takes about 5 ms instead of 30 ms, for a binary that is 0.3 MB larger.
+
+## [0.6.0] - 2026-10-30
+
 ### Added
 - Hover delay (`hover_delay_ms = 120` in `config.toml`) so sweeping past the notch toward browser tabs does not accidentally open it.
 - Pressing `Esc` collapses the open notch from anywhere.
@@ -13,10 +21,6 @@ All notable changes to Notch are listed here. The format follows [Keep a Changel
 - Expressive idle eyes that glance toward the cursor, smile (`^ ^`) when a task or Pomodoro finishes, and grow sleepy after 5 minutes of inactivity.
 - Optional **Clips** tab (off by default in Settings) keeping your last 30 copied text items in memory only, with URL/code badges and click-to-copy.
 - GitHub Actions CI workflow (`clippy` and tests on every push and PR) and tag-version verification on release.
-
-### Changed
-- Animations follow the monitor's refresh rate instead of stopping at about 64 fps. On a 180 Hz display the panel now opens at about 177 fps.
-- Release builds use `opt-level = 3`. Drawing the open panel takes about 5 ms instead of 30 ms, for a binary that is 0.3 MB larger.
 
 ### Fixed
 - Tray icon is automatically restored when Windows Explorer restarts (`TaskbarCreated`).
@@ -116,6 +120,8 @@ First public release.
 - Auto-hide during games, fullscreen video and presentations.
 - Start with Windows.
 
+[0.6.1]: https://github.com/KrisnaSantosa15/notch/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/KrisnaSantosa15/notch/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/KrisnaSantosa15/notch/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/KrisnaSantosa15/notch/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/KrisnaSantosa15/notch/compare/v0.4.0...v0.4.1
