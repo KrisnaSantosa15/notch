@@ -301,8 +301,31 @@ fn fake_media() -> Option<MediaInfo> {
         duration: num(2),
         position: num(3),
         position_at: *STARTED.get_or_init(unix_now),
+        art: Some(fake_art()),
         ..Default::default()
     })
+}
+
+/// One shared cover, so the demo track does not look like it changes on every poll.
+fn fake_art() -> Arc<Art> {
+    static ART: std::sync::OnceLock<Arc<Art>> = std::sync::OnceLock::new();
+    ART.get_or_init(|| {
+        const S: u32 = 96;
+        let mut data = Vec::with_capacity((S * S * 4) as usize);
+        for y in 0..S {
+            for x in 0..S {
+                let (u, v) = (x as f32 / S as f32, y as f32 / S as f32);
+                let sun = ((u - 0.64).hypot(v - 0.36) < 0.2) as u8 as f32;
+                let c = [60.0 + 190.0 * v + 150.0 * sun, 40.0 + 60.0 * u + 170.0 * sun, 190.0 - 120.0 * v - 60.0 * sun];
+                data.extend(c.map(|c| c.clamp(0.0, 255.0) as u8));
+                data.push(255);
+            }
+        }
+        let accent = accent_of(&data);
+        let image = sk::IntSize::from_wh(S, S).and_then(|size| sk::Pixmap::from_vec(data, size)).unwrap();
+        Arc::new(Art { image, accent })
+    })
+    .clone()
 }
 
 /// Executes command; returns `true` if the player needs time to respond.

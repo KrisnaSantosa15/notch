@@ -11,6 +11,7 @@
 
 mod events;
 mod frames;
+mod liquid;
 mod lyrics;
 mod media;
 mod shelf;
@@ -260,6 +261,10 @@ struct App {
     h: Spring,
     r: Spring,
     scroll: Spring, // lyrics column scroll
+    bubble: Spring, // second activity, 0 = inside the pill
+    sparks: Vec<liquid::Spark>,
+    /// Windows animations are off: keep the motion plain.
+    calm: bool,
     open: bool,
     pinned: bool,
     hovering: bool,
@@ -675,6 +680,9 @@ fn main() -> Result<()> {
             h: Spring::new(cfg.notch.closed_height),
             r: Spring::new(cfg.notch.corner_radius),
             scroll: Spring::new(0.0),
+            bubble: Spring::new(0.0),
+            sparks: Vec::new(),
+            calm: !system::animations_enabled(),
             open: false,
             pinned: false,
             hovering: false,
@@ -754,6 +762,20 @@ fn main() -> Result<()> {
                 }
                 a.retarget();
             });
+        }
+
+        // debug: NOTCH_DEMO=bubble|sparks starts that effect right away
+        match std::env::var("NOTCH_DEMO").as_deref() {
+            Ok("bubble") => {
+                with_app(|a| {
+                    a.focus.toggle();
+                    a.retarget();
+                });
+            }
+            Ok("sparks") => {
+                with_app(|a| a.celebrate(90));
+            }
+            _ => {}
         }
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); // glass window appears automatically when the notch opens

@@ -15,7 +15,10 @@ impl App {
         let s = self.scale;
         let cx = (self.pw as f32 / s) / 2.0;
         let w = self.w.x.max(60.0);
-        let h = self.h.x.max(4.0);
+        // a closed pill flattens slightly while it stretches sideways, as if it kept its volume
+        let squash = if self.open || self.calm { 0.0 } else { (self.w.v.abs() * 0.0022).min(2.2) };
+        let sag = if self.calm || self.h.x < 12.0 { 0.0 } else { liquid::sag(self.h.v) };
+        let h = (self.h.x - squash).max(4.0);
         let ear = EAR.min(h * 0.45);
         let r = self.r.x.clamp(0.0, (h - ear).max(0.0).min(w / 2.0));
         let (x0, x1) = (cx - w / 2.0, cx + w / 2.0);
@@ -36,15 +39,17 @@ impl App {
         let shape = if is_island {
             rrect(x0, 0.0, w, h, r.max(h.min(28.0) / 2.0)).unwrap_or_else(|| notch_path(x0, x1, h, r, 0.0))
         } else {
-            notch_path(x0, x1, h, r, ear)
+            notch_path_bowed(x0, x1, h, r, ear, sag)
         };
 
-        let has_satellite = !self.open && h > 16.0 && self.focus.running() && self.info.has_session;
-        let sat_w = 32.0;
+        // second activity: slides out of the pill, joined by a neck until it pinches off
+        let has_satellite = self.bubble.x > 0.5 && t < 0.2 && h > 16.0;
+        let sat_w = liquid::BUBBLE;
         let sat_h = self.config.notch.closed_height;
-        let sat_x = x1 + EAR + 8.0;
+        let sat_x = x1 - sat_w + self.bubble.x;
         let sat_r = 16.0;
         let sat_path = has_satellite.then(|| rrect(sat_x, 0.0, sat_w, sat_h, sat_r)).flatten();
+        let sat_neck = has_satellite.then(|| liquid::neck(x1, sat_x, sat_h)).flatten();
 
         // soft shadow beneath open panel
         if t > 0.0 {
@@ -93,6 +98,8 @@ impl App {
             }
         }
 
+        liquid::draw(&self.sparks, &mut pm, ts);
+
         // body: solid black when closed (blends into screen bezel), deep obsidian when open
         let mix = |a: [u8; 3]| a.map(|v| (v as f32 * t) as u8);
         let alpha = 1.0 - 0.02 * t;
@@ -107,8 +114,8 @@ impl App {
         .unwrap_or(sk::Shader::SolidColor(c(BLACK)));
         let body = sk::Paint { shader: body, anti_alias: true, ..Default::default() };
         pm.fill_path(&shape, &body, sk::FillRule::Winding, ts, None);
-        if let Some(ref sp) = sat_path {
-            pm.fill_path(sp, &body, sk::FillRule::Winding, ts, None);
+        for part in [&sat_path, &sat_neck].into_iter().flatten() {
+            pm.fill_path(part, &body, sk::FillRule::Winding, ts, None);
         }
 
         mask.fill_path(&shape, sk::FillRule::Winding, true, ts);
@@ -169,6 +176,7 @@ impl App {
             self.draw_live(&mut f, &mut hits, x0, x1, cx, closed_a);
             if has_satellite {
                 let sat_cy = sat_h / 2.0;
+                let closed_a = closed_a * ((self.bubble.x - 22.0) / 20.0).clamp(0.0, 1.0);
                 match &self.info.art {
                     Some(art) => f.image(&art.image, sat_x + 6.0, 6.0, 20.0, 6.0, closed_a),
                     None => {
@@ -225,9 +233,11 @@ impl App {
         let Frame { pm, mask, .. } = f;
         self.fonts = Some(fonts);
         self.hits = hits;
-        // debug: NOTCH_DUMP=path.png dumps the last frame
+        // debug: NOTCH_DUMP=path.png dumps the last frame, or every frame if the path contains {n}
         if let Ok(path) = std::env::var("NOTCH_DUMP") {
-            let _ = pm.save_png(path);
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            let _ = pm.save_png(path.replace("{n}", &format!("{n:05}")));
         }
         self.present(&pm);
         self.canvas = Some((pm, mask));
@@ -472,7 +482,7 @@ impl App {
         }
     }
 
-    fn accent(&self) -> [u8; 3] {
+    pub(crate) fn accent(&self) -> [u8; 3] {
         if self.config.theme.accent_mode.eq_ignore_ascii_case("custom") {
             if let Some(rgb) = config::parse_hex_color(&self.config.theme.custom_accent) {
                 return rgb;

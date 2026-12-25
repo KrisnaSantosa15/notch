@@ -121,6 +121,20 @@ pub fn fade_toggle<F: FnOnce() -> windows::core::Result<()>>(
     Ok(())
 }
 
+/// False when the user turned off "Animation effects" in Windows.
+pub fn animations_enabled() -> bool {
+    let mut on = BOOL(1);
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut on as *mut BOOL as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    on.as_bool()
+}
+
 pub fn caps_lock() -> bool {
     unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 == 1 }
 }

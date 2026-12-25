@@ -459,13 +459,24 @@ const KAPPA: f32 = 0.5523; // Bezier control point offset for quarter circles
 /// Notch shape: flat top against screen edge, two concave "ears" at top corners,
 /// and rounded bottom corners.
 pub fn notch_path(x0: f32, x1: f32, h: f32, r: f32, ear: f32) -> sk::Path {
+    notch_path_bowed(x0, x1, h, r, ear, 0.0)
+}
+
+/// Same shape with the middle of the bottom edge pushed down by `sag` (or up when negative).
+pub fn notch_path_bowed(x0: f32, x1: f32, h: f32, r: f32, ear: f32, sag: f32) -> sk::Path {
     let k = r * (1.0 - KAPPA);
     let mut pb = sk::PathBuilder::new();
     pb.move_to(x0 - ear, 0.0);
     pb.quad_to(x0, 0.0, x0, ear);
     pb.line_to(x0, h - r);
     pb.cubic_to(x0, h - k, x0 + k, h, x0 + r, h);
-    pb.line_to(x1 - r, h);
+    if sag.abs() > 0.05 {
+        let (mid, reach) = ((x0 + x1) / 2.0, (x1 - x0 - 2.0 * r) * 0.17);
+        pb.cubic_to(x0 + r + reach, h, mid - reach, h + sag, mid, h + sag);
+        pb.cubic_to(mid + reach, h + sag, x1 - r - reach, h, x1 - r, h);
+    } else {
+        pb.line_to(x1 - r, h);
+    }
     pb.cubic_to(x1 - k, h, x1, h - k, x1, h - r);
     pb.line_to(x1, ear);
     pb.quad_to(x1, 0.0, x1 + ear, 0.0);

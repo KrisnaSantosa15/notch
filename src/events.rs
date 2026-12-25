@@ -180,6 +180,11 @@ impl App {
         } else {
             (self.live_width(live), self.config.notch.closed_height, self.config.notch.corner_radius)
         };
+        // the pill swells a little under the cursor, before it decides to open
+        let lift = self.hovering && !self.open;
+        let (w, h) = if lift { (w + 8.0, h + 2.0) } else { (w, h) };
+        let split = !self.open && h > 26.0 && self.focus.running() && self.info.has_session;
+        self.bubble.to = if split { liquid::BUBBLE_TRAVEL } else { 0.0 };
         self.w.to = w;
         self.h.to = h;
         self.r.to = r;
@@ -203,6 +208,18 @@ impl App {
             self.last_frame = Instant::now();
             frames::run(true);
         }
+    }
+
+    /// Sparks spill out from under the notch.
+    pub(crate) fn celebrate(&mut self, n: usize) {
+        if self.calm || self.hidden {
+            return;
+        }
+        let half = self.w.x / 2.0;
+        let cx = self.pw as f32 / self.scale / 2.0;
+        let seed = (media::unix_now() * 1e6) as u64;
+        self.sparks.extend(liquid::burst(n, cx - half, cx + half, self.h.x, self.accent(), seed));
+        self.start_animation();
     }
 
     /// Small outward pulse, indicating updated content.
@@ -243,7 +260,7 @@ impl App {
     fn still_moving(&self) -> bool {
         let ringing = self.live == Live::Reminder && self.live_since.elapsed().as_secs_f32() < 1.2;
         let popping = self.draft_time_since.is_some_and(|t| t.elapsed().as_secs_f32() < 0.35);
-        self.drag_in || ringing || popping
+        self.drag_in || ringing || popping || !self.sparks.is_empty()
     }
 
     /// A last frame can still be queued after the motion ends; ignore it.
@@ -265,10 +282,12 @@ impl App {
                 s.step(dt / steps, zeta);
             }
             self.scroll.step(dt / steps, 0.92);
+            self.bubble.step(dt / steps, 0.72);
         }
-        let springs = [self.w, self.h, self.r, self.scroll];
+        liquid::step(&mut self.sparks, dt);
+        let springs = [self.w, self.h, self.r, self.scroll, self.bubble];
         if springs.iter().all(Spring::done) && self.content_alpha() >= 1.0 && !self.still_moving() {
-            for s in [&mut self.w, &mut self.h, &mut self.r, &mut self.scroll] {
+            for s in [&mut self.w, &mut self.h, &mut self.r, &mut self.scroll, &mut self.bubble] {
                 s.snap();
             }
             self.animating = false;
@@ -303,7 +322,7 @@ impl App {
             unsafe {
                 let _ = TrackMouseEvent(&mut tme);
             }
-            if self.slim && !self.open {
+            if !self.open {
                 self.retarget();
             }
             if !self.open && self.config.behavior.hover_to_open {
@@ -511,6 +530,7 @@ impl App {
                 if let Some(done) = toggled {
                     if done {
                         self.happy_until = Some(Instant::now() + Duration::from_millis(2500));
+                        self.celebrate(24);
                     }
                     self.save();
                     self.play_sound(if done {
@@ -999,6 +1019,7 @@ impl App {
                 self.happy_until = Some(Instant::now() + Duration::from_millis(4000));
                 self.play_sound(system::Sound::Chime);
                 self.notify();
+                self.celebrate(90);
             }
         }
         if self.happy_until.is_some_and(|t| Instant::now() >= t) {
