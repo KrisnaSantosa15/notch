@@ -51,7 +51,18 @@ pub fn load() -> Saved {
                     label: label.to_string(),
                     // reminders missed while the app was closed are not fired again
                     notified: due.is_some_and(|d| d <= now),
+                    repeat: 0,
                 });
+            }
+            // belongs to the task on the line before
+            "repeat" => {
+                if let (Some(task), Ok(repeat)) = (saved.tasks.last_mut(), value.parse()) {
+                    task.repeat = repeat;
+                    task.notified = false;
+                    if task.due.is_some_and(|d| d <= now) {
+                        task.advance();
+                    }
+                }
             }
             _ => {}
         }
@@ -78,6 +89,9 @@ pub fn save(welcomed: bool, tab: &str, lyrics: bool, preset: u32, files: &[Strin
             t.label,
             clean(&t.text)
         );
+        if t.repeat != 0 {
+            out += &format!("repeat={}\n", t.repeat);
+        }
     }
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
