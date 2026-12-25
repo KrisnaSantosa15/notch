@@ -282,7 +282,8 @@ struct App {
     slim: bool,
     hidden: bool,
     animating: bool,
-    live_timer: bool,
+    /// Milliseconds between equalizer frames, 0 when stopped.
+    live_timer: u32,
     esc_hotkey: bool,
     last_frame: Instant,
     started: Instant,
@@ -342,6 +343,8 @@ struct App {
     fonts: Option<text::Fonts>,
     /// Pixmap + mask reused across frames instead of reallocating the whole canvas each render.
     canvas: Option<(sk::Pixmap, sk::Mask)>,
+    /// The panel's shadow while it rests, with the size it was drawn for. Seven big fills otherwise.
+    shadow: Option<([u32; 4], Vec<u8>)>,
     pub(crate) config: config::Config,
     pub(crate) welcomed: bool,
     pub(crate) welcome_tour: bool,
@@ -709,7 +712,7 @@ fn main() -> Result<()> {
             slim: false,
             hidden: false,
             animating: false,
-            live_timer: false,
+            live_timer: 0,
             esc_hotkey: false,
             last_frame: now,
             started: now,
@@ -758,6 +761,7 @@ fn main() -> Result<()> {
             clip_listening: false,
             fonts: Some(text::Fonts::load()),
             canvas: None,
+            shadow: None,
             config: cfg,
             welcomed: saved.welcomed,
             welcome_tour: !saved.welcomed,

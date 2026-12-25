@@ -17,7 +17,8 @@ impl App {
         let cx = (self.pw as f32 / s) / 2.0;
         let w = self.w.x.max(60.0);
         // a closed pill flattens slightly while it stretches sideways, as if it kept its volume
-        let squash = if self.open || self.calm { 0.0 } else { (self.w.v.abs() * 0.0022).min(2.2) };
+        // (not under the cursor: an edge that slips away from it would leave and re-enter forever)
+        let squash = if self.open || self.calm || self.hovering { 0.0 } else { (self.w.v.abs() * 0.0022).min(2.2) };
         let sag = if self.calm || self.h.x < 12.0 { 0.0 } else { liquid::sag(self.h.v) };
         let h = (self.h.x - squash).max(4.0);
         let ear = EAR.min(h * 0.45);
@@ -53,12 +54,20 @@ impl App {
         let sat_neck = has_satellite.then(|| liquid::neck(x1, sat_x, sat_h)).flatten();
 
         // soft shadow beneath open panel
-        if t > 0.0 {
+        let size = [w.to_bits(), h.to_bits(), r.to_bits(), self.pw];
+        let resting = !self.animating && t > 0.0;
+        let kept = self.shadow.as_ref().filter(|(of, _)| resting && *of == size);
+        if let Some((_, pixels)) = kept {
+            pm.data_mut().copy_from_slice(pixels);
+        } else if t > 0.0 {
             for i in 1..=7 {
                 let g = i as f32 * 2.6;
                 if let Some(p) = rrect(x0 - g, -r, w + g * 2.0, h + r + g + 4.0, r + g) {
                     pm.fill_path(&p, &solid(BLACK, 0.05 * t * (1.0 - i as f32 / 8.0)), sk::FillRule::Winding, ts, None);
                 }
+            }
+            if resting {
+                self.shadow = Some((size, pm.data().to_vec()));
             }
         }
 

@@ -253,11 +253,13 @@ impl App {
                 && self.info.playing
                 && (music || want && (matches!(self.live, Live::Media | Live::Lyric) || self.focus.running())),
         );
-        if want != self.live_timer {
-            self.live_timer = want;
+        // the open panel is 15 times larger and its light moves slowly: fewer frames will do
+        let pace = if music { 50 } else { 33 } * want as u32;
+        if pace != self.live_timer {
+            self.live_timer = pace;
             unsafe {
                 if want {
-                    SetTimer(self.hwnd, TIMER_LIVE, 33, None);
+                    SetTimer(self.hwnd, TIMER_LIVE, pace, None);
                 } else {
                     let _ = KillTimer(self.hwnd, TIMER_LIVE);
                 }
