@@ -7,7 +7,6 @@ use crate::*;
 const PRESETS: [u32; 4] = [5, 15, 25, 45];
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const SHELF_VISIBLE: usize = 5;
-const TASKS_VISIBLE: usize = 3;
 const CLIPS_VISIBLE: usize = 3;
 const LYRIC_ROW: f32 = 19.0;
 
@@ -142,9 +141,9 @@ impl App {
         if slim_t < 1.0 && !self.open {
             let slim_a = (1.0 - slim_t) * 0.85;
             let bar_y = (h - 2.2).max(1.0) / 2.0;
-            if self.focus.running() {
+            if let Some(p) = self.bar_progress() {
                 let track_w = 72.0;
-                let fill_w = (track_w * self.focus.progress().clamp(0.0, 1.0)).max(2.0);
+                let fill_w = (track_w * p.clamp(0.0, 1.0)).max(2.0);
                 f.fill(rrect(cx - track_w / 2.0, bar_y, track_w, 2.2, 1.1), WHITE, slim_a * 0.22);
                 f.fill(rrect(cx - track_w / 2.0, bar_y, fill_w, 2.2, 1.1), self.accent(), slim_a);
             } else {
@@ -188,23 +187,22 @@ impl App {
                 let sat_cy = sat_h / 2.0;
                 let closed_a = closed_a * ((self.bubble.x - 22.0) / 20.0).clamp(0.0, 1.0);
                 match &self.info.art {
+                    // music plays behind a script that is running, or the Focus timer does
+                    _ if !self.info.has_session => {
+                        f.ring(sat_x + sat_w / 2.0, sat_cy, 7.5, 2.4, self.focus.progress(), self.accent(), closed_a);
+                    }
                     Some(_) => self.cover(&mut f, sat_x + 6.0, 6.0, 20.0, 6.0, closed_a),
                     None => {
                         self.draw_equalizer(&mut f, sat_x + sat_w - 6.0, sat_cy, closed_a);
                     }
                 }
                 if let Some(rect) = sk::Rect::from_xywh(sat_x, 0.0, sat_w, sat_h) {
-                    hits.push((Action::Tab(Tab::Music), rect));
+                    hits.push((Action::Tab(if self.info.has_session { Tab::Music } else { Tab::Focus }), rect));
                 }
             }
 
-            // Bottom-rim ambient progress line for active Pomodoro
-            let progress = if self.focus.running() {
-                Some(self.focus.progress())
-            } else {
-                None
-            };
-            if let Some(p) = progress {
+            // Bottom-rim ambient progress line for active Pomodoro or a script
+            if let Some(p) = self.bar_progress() {
                 let track_x0 = x0 + 16.0;
                 let track_x1 = x1 - 16.0;
                 let track_w = (track_x1 - track_x0).max(10.0);
@@ -257,6 +255,50 @@ impl App {
     }
 
     // ---- Closed notch -----------------------------------------------------------------------
+
+    /// What the thin line along the pill shows: a script's progress first, then Focus.
+    fn bar_progress(&self) -> Option<f32> {
+        match &self.activity {
+            Some(a) => a.progress.filter(|_| a.running()),
+            None => self.focus.running().then(|| self.focus.progress()),
+        }
+    }
+
+    /// Fades text in once a widening pill has made room for it.
+    fn room(&self, x0: f32, x1: f32) -> f32 {
+        (((x1 - x0) / self.w.to - 0.86) / 0.12).clamp(0.0, 1.0)
+    }
+
+    /// Small filled button at the right end of a pill. Returns its left edge.
+    #[allow(clippy::too_many_arguments)]
+    fn pill_button(&self, f: &mut Frame, hits: &mut Vec<(Action, sk::Rect)>, action: Action, right: f32, cy: f32, label: &str, color: Option<[u8; 3]>, a: f32) -> f32 {
+        let w = f.width(label, 11.5, true) + 20.0;
+        let (x, hot) = (right - w, self.hover == Some(action));
+        match color {
+            Some(rgb) => {
+                f.fill(rrect(x, cy - 10.0, w, 20.0, 10.0), if hot { WHITE } else { rgb }, a);
+                f.text_center(x + w / 2.0, cy + 4.0, 11.5, true, BLACK, a, label);
+            }
+            None => {
+                f.fill(rrect(x, cy - 10.0, w, 20.0, 10.0), WHITE, if hot { 0.26 } else { 0.13 } * a);
+                f.text_center(x + w / 2.0, cy + 4.0, 11.5, true, WHITE, a, label);
+            }
+        }
+        if let Some(r) = sk::Rect::from_xywh(x, cy - 12.0, w, 24.0) {
+            hits.push((action, r));
+        }
+        x
+    }
+
+    /// Round icon button inside a pill, centered at `x`.
+    #[allow(clippy::too_many_arguments)]
+    fn pill_icon(&self, f: &mut Frame, hits: &mut Vec<(Action, sk::Rect)>, action: Action, x: f32, cy: f32, icon: Icon, size: f32, a: f32) {
+        f.circle(x, cy, 10.0, WHITE, if self.hover == Some(action) { 0.26 } else { 0.13 } * a);
+        f.icon(icon, x, cy, size, WHITE, a);
+        if let Some(r) = sk::Rect::from_xywh(x - 11.0, cy - 11.0, 22.0, 22.0) {
+            hits.push((action, r));
+        }
+    }
 
     /// Single row (32 dp default, or 22 dp in Compact Lyric Mode): icon on the left, label on the right.
     fn draw_live(&self, f: &mut Frame, hits: &mut Vec<(Action, sk::Rect)>, x0: f32, x1: f32, cx: f32, a: f32) {
@@ -330,9 +372,72 @@ impl App {
                 let swing = (e * 30.0).sin() * 20.0 * (-e * 4.5).exp();
                 f.bell(left, cy, 15.0, swing, accent, a);
                 let (text, label) = self.reminder.clone().unwrap_or_default();
-                let label_x = if label.is_empty() { right } else { f.text_right(right, 21.0, 12.0, true, accent, a, &label) - 10.0 };
-                let text = f.fit(&text, 12.0, true, label_x - (left + 16.0));
-                f.text(left + 16.0, 21.0, 12.0, true, WHITE, a, &text);
+                let room = self.room(x0, x1);
+                let snooze = self.pill_button(f, hits, Action::ReminderSnooze, right + 6.0, cy, "10 min", None, a);
+                self.pill_icon(f, hits, Action::ReminderDone, snooze - 16.0, cy, Icon::Check, 10.0, a);
+                let time = label.rsplit(' ').next().unwrap_or(""); // "Daily 09:00": the hour is enough here
+                let label_x = f.text_right(snooze - 34.0, cy + 4.5, 12.0, true, accent, a * room, time) - 10.0;
+                let text = f.fit(&text, 12.5, true, self.w.to - (x1 - label_x) - 38.0);
+                f.text(left + 16.0, cy + 4.5, 12.5, true, WHITE, a * room, &text);
+            }
+            Live::Meeting => {
+                let Some((m, _)) = &self.meeting else { return };
+                let remaining = m.start - media::unix_now();
+                let color = if remaining <= 60.0 { GREEN } else { self.accent() };
+                f.ring(left, cy, 8.0, 2.0, (remaining / 600.0).clamp(0.0, 1.0) as f32, color, a);
+                f.icon(Icon::Video, left, cy, 8.0, color, a);
+
+                let room = self.room(x0, x1);
+                let mut edge = right + 6.0;
+                if m.join.is_some() {
+                    edge = self.pill_button(f, hits, Action::MeetingJoin, edge, cy, "Join", Some(color), a) - 6.0;
+                }
+                if self.hovering {
+                    self.pill_icon(f, hits, Action::MeetingDismiss, edge - 10.0, cy, Icon::Close, 9.0, a);
+                    edge -= 26.0;
+                }
+                let when = match remaining {
+                    r if r > 60.0 => format!("in {} min", (r / 60.0).ceil()),
+                    r if r > 0.0 => mmss(r.ceil()),
+                    _ => "Now".to_string(),
+                };
+                let when_x = f.text_right(edge - 4.0, cy + 4.5, 12.0, true, color, a * room, &when) - 10.0;
+                let title = f.fit(&m.title, 12.5, true, self.w.to - (x1 - when_x) - 38.0);
+                f.text(left + 16.0, cy + 4.5, 12.5, true, WHITE, a * room, &title);
+            }
+            Live::Activity => {
+                let Some(act) = &self.activity else { return };
+                let accent = self.accent();
+                let took = act.since.duration_since(act.started).as_secs_f64();
+                let (color, status) = match act.state {
+                    activity::State::Running => {
+                        match act.progress {
+                            Some(p) => f.ring(left, cy, 7.5, 2.4, p, accent, a),
+                            None => {
+                                let turn = if self.calm { 0.0 } else { self.started.elapsed().as_secs_f32() * 300.0 % 360.0 };
+                                f.ring(left, cy, 7.5, 2.4, 0.0, accent, a);
+                                f.stroke(arc(left, cy, 7.5, turn - 90.0, 100.0), 2.4, accent, a);
+                            }
+                        }
+                        let elapsed = act.started.elapsed().as_secs_f64().floor();
+                        (accent, act.progress.map_or_else(|| mmss(elapsed), |p| format!("{:.0}%", p * 100.0)))
+                    }
+                    state => {
+                        let ok = state == activity::State::Done;
+                        let color = if ok { GREEN } else { RED };
+                        // the badge lands with a small overshoot
+                        let x = (act.since.elapsed().as_secs_f32() / 0.35).min(1.0) - 1.0;
+                        let pop = if self.calm { 1.0 } else { 1.0 + 2.7 * x * x * x + 1.7 * x * x };
+                        f.circle(left, cy, 9.0 * pop, color, a);
+                        f.icon(if ok { Icon::Check } else { Icon::Close }, left, cy, 10.0 * pop, BLACK, a);
+                        let word = if ok { "Done" } else { "Failed" };
+                        (color, if took < 1.0 { word.to_string() } else { format!("{word} in {}", mmss(took)) })
+                    }
+                };
+                let room = self.room(x0, x1);
+                let status_x = f.text_right(right, cy + 4.5, 12.5, true, color, a * room, &status) - 10.0;
+                let title = f.fit(&act.title, 12.5, true, self.w.to - (x1 - status_x) - 38.0);
+                f.text(left + 16.0, cy + 4.5, 12.5, true, WHITE, a * room, &title);
             }
             Live::Download => {
                 let Some((path, since)) = &self.download else { return };
@@ -357,7 +462,7 @@ impl App {
                 }
                 let text_x = left + 16.0;
                 // the name waits for the pill to make room
-                let room = (((x1 - x0) / self.w.to - 0.86) / 0.12).clamp(0.0, 1.0);
+                let room = self.room(x0, x1);
                 let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
                 let name = f.fit_name(name, 12.5, true, self.w.to - 22.0 - 16.0 - 16.0 - bw - 40.0);
                 f.text(text_x, cy + 4.5, 12.5, true, WHITE, a * room, &name);
@@ -1158,7 +1263,32 @@ impl App {
         let row_x = x0 + 18.0;
         let row_w = x1 - x0 - 36.0;
 
-        if self.tasks.is_empty() {
+        // the next meeting sits above the tasks
+        let below = if let Some(m) = self.meetings.first() {
+            c.card(row_x, 45.0, row_w, 25.0, 8.0, false);
+            c.f.icon(Icon::Video, row_x + 15.0, 57.5, 12.0, accent, a);
+            let ahead = (m.start - media::unix_now()).round() as i64;
+            let when = if ahead <= 0 { "Now".to_string() } else { tasks::hhmm(calendar::local_now() + ahead + 30) };
+            let mut edge = x1 - 26.0;
+            if m.join.is_some() {
+                let hot = c.hover == Some(Action::NextMeetingJoin);
+                let w = c.f.width("Join", 10.5, true) + 16.0;
+                c.f.fill(rrect(edge - w, 49.0, w, 17.0, 8.5), if hot { WHITE } else { accent }, a);
+                c.f.text_center(edge - w / 2.0, 61.0, 10.5, true, BLACK, a, "Join");
+                c.hit(Action::NextMeetingJoin, edge - w - 4.0, 45.0, w + 8.0, 25.0);
+                edge -= w + 8.0;
+            }
+            let when_x = c.f.text_right(edge, 61.5, 11.0, true, accent, a, &when) - 10.0;
+            let title = c.f.fit(&m.title, 12.5, true, when_x - (row_x + 32.0));
+            c.f.text(row_x + 32.0, 62.0, 12.5, true, WHITE, a * 0.95, &title);
+            28.0
+        } else {
+            0.0
+        };
+
+        if self.tasks.is_empty() && below > 0.0 {
+            c.f.text(row_x + 32.0, 96.0, 12.0, false, WHITE, a * SOFT, "No pending tasks. End one with a time to be reminded.");
+        } else if self.tasks.is_empty() {
             c.card(row_x, 46.0, row_w, 76.0, 12.0, false);
             c.icon_badge(row_x + 16.0, 68.0, 32.0, 9.0, Icon::Tasks, 16.0, accent, true);
             c.f.text(row_x + 60.0, 80.0, 13.5, true, WHITE, a, "No pending tasks");
@@ -1173,9 +1303,9 @@ impl App {
             );
         }
 
-        for (slot, &i) in order.iter().skip(self.task_scroll).take(TASKS_VISIBLE).enumerate() {
+        for (slot, &i) in order.iter().skip(self.task_scroll).take(self.tasks_visible()).enumerate() {
             let task = &self.tasks[i];
-            let y = 45.0 + slot as f32 * 28.0;
+            let y = 45.0 + below + slot as f32 * 28.0;
             let h = 25.0;
             let hovered = matches!(c.hover, Some(Action::TaskToggle(j) | Action::TaskRemove(j)) if j == i);
             c.card(row_x, y, row_w, h, 8.0, hovered);
@@ -1192,7 +1322,8 @@ impl App {
             }
 
             let text_x = row_x + 32.0;
-            let text = c.f.fit(&task.text, 12.5, !task.done, (x1 - 92.0) - text_x);
+            let label_w = c.f.width(&task.label, 10.5, true);
+            let text = c.f.fit(&task.text, 12.5, !task.done, (x1 - 50.0 - label_w.max(42.0)) - text_x);
             let ta = if task.done { a * SOFT * 0.75 } else { a * 0.95 };
             c.f.text(text_x, y + 17.0, 12.5, !task.done, WHITE, ta, &text);
             if task.done {
@@ -1241,7 +1372,7 @@ impl App {
         let text_x = fx + 32.0;
         let max_w = fw - 48.0 - if submit { 22.0 } else { 0.0 };
         if self.draft.is_empty() {
-            let hint = if self.editing { "Type a task and press Enter…" } else { "Add a task… try “Stand-up 09:30”" };
+            let hint = if self.editing { "Type a task and press Enter…" } else { "Add a task… try “Stand-up every weekday 09:30”" };
             c.f.text(text_x, fy + 18.5, 12.0, false, WHITE, a * SOFT * 0.85, hint);
         } else {
             let mut shown: String = self.draft.clone();
@@ -1250,7 +1381,11 @@ impl App {
             }
             let trimmed = self.draft.trim_end();
             let time_at = match &parsed {
-                Some(t) if t.due.is_some() => trimmed.rfind(char::is_whitespace).map_or(0, |i| i + 1),
+                // everything after the words that stay in the task: "every weekday 09:30"
+                Some(t) if t.due.is_some() => {
+                    let kept = t.text.split_whitespace().count();
+                    trimmed.split_whitespace().nth(kept).map_or(0, |w| w.as_ptr() as usize - trimmed.as_ptr() as usize)
+                }
                 _ => self.draft.len(),
             };
             let split = time_at.saturating_sub(self.draft.len() - shown.len());
@@ -1501,21 +1636,54 @@ impl App {
         // Row 3 Card (y = 121..155): Behavior & System
         let r3_y = 121.0;
         c.card(card_x, r3_y, card_w, card_h, 10.0, false);
-        c.icon_badge(card_x + 7.0, r3_y + 6.0, 22.0, 6.0, Icon::Gear, 11.5, WHITE, false);
-        c.f.text(card_x + 35.0, r3_y + 21.5, 11.5, true, WHITE, 0.92 * a, "Behavior");
+        let more = self.more_settings;
+        c.icon_badge(card_x + 7.0, r3_y + 6.0, 22.0, 6.0, if more { Icon::Video } else { Icon::Gear }, 11.5, WHITE, false);
+        c.f.text(card_x + 35.0, r3_y + 21.5, 11.5, true, WHITE, 0.92 * a, if more { "Live" } else { "Behavior" });
 
-        let behaviors = [
-            (Action::SettingsToggleSound, "Sound", self.config.behavior.sound_effects),
-            (Action::SettingsToggleHover, "Hover", self.config.behavior.hover_to_open),
-            (Action::SettingsToggleSlim, "Slim Dodge", self.config.behavior.auto_slim_maximized),
-            (Action::SettingsToggleFullscreen, "Auto-Hide", self.config.behavior.auto_hide_fullscreen),
-            (Action::SettingsToggleAutostart, "Autostart", system::autostart()),
-        ];
+        let behavior = &self.config.behavior;
+        let rows = if more {
+            vec![
+                (Action::SettingsToggleCalendar, "Calendar", !self.config.calendar.active().is_empty()),
+                (Action::SettingsToggleDownloads, "Downloads", behavior.download_pill),
+                (Action::SettingsToggleActivities, "Scripts", behavior.live_activities),
+                (Action::SettingsToggleReactive, "Equalizer", behavior.audio_reactive),
+            ]
+        } else {
+            vec![
+                (Action::SettingsToggleSound, "Sound", behavior.sound_effects),
+                (Action::SettingsToggleHover, "Hover", behavior.hover_to_open),
+                (Action::SettingsToggleSlim, "Slim Dodge", behavior.auto_slim_maximized),
+                (Action::SettingsToggleFullscreen, "Auto-Hide", behavior.auto_hide_fullscreen),
+                (Action::SettingsToggleAutostart, "Autostart", system::autostart()),
+            ]
+        };
         let mut bx = align_x;
-        for (action, label, on) in behaviors {
+        for (action, label, on) in rows {
             let pw = c.chip(action, bx, r3_y + 6.0, label, on, accent);
             bx += pw + 6.0;
         }
+
+        // Footer: what the calendar is doing, and the way to the other options
+        if more {
+            let next = self.meetings.first().map(|m| {
+                let ahead = (m.start - media::unix_now()).round() as i64;
+                (m.title.clone(), tasks::hhmm(calendar::local_now() + ahead + 30))
+            });
+            let note = match (calendar::status(), next) {
+                (calendar::Status::Off, _) => "Copy your calendar's private iCal link, then click Calendar".to_string(),
+                (calendar::Status::Checking, _) => "Reading your calendar…".to_string(),
+                (calendar::Status::Failed, _) => "Could not read that calendar. Trying again soon.".to_string(),
+                (_, Some((title, time))) => format!("Next: {time}  {title}"),
+                _ => "Calendar connected. Nothing in the next 24 hours.".to_string(),
+            };
+            let note = c.f.fit(&note, 11.0, false, card_w - 90.0);
+            c.f.text(card_x + 14.0, 170.0, 11.0, false, WHITE, a * SOFT, &note);
+        }
+        let label = if more { "Back" } else { "More" };
+        let hot = c.hover == Some(Action::SettingsPage);
+        let right = card_x + card_w - 14.0;
+        let lx = c.f.text_right(right, 170.0, 11.0, true, WHITE, a * if hot { 1.0 } else { 0.7 }, label);
+        c.hit(Action::SettingsPage, lx - 10.0, 157.0, right - lx + 20.0, 20.0);
     }
 }
 

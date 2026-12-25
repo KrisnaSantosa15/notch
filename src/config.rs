@@ -10,6 +10,29 @@ pub struct Config {
     pub tabs: TabsConfig,
     pub theme: ThemeConfig,
     pub behavior: BehaviorConfig,
+    pub calendar: CalendarConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalendarConfig {
+    /// Private iCal link of your calendar (default: empty, no calendar)
+    pub url: String,
+    /// Whether to follow that link (default: true)
+    pub enabled: bool,
+}
+
+impl Default for CalendarConfig {
+    fn default() -> Self {
+        Self { url: String::new(), enabled: true }
+    }
+}
+
+impl CalendarConfig {
+    /// The link to follow right now, or nothing.
+    pub fn active(&self) -> &str {
+        if self.enabled { &self.url } else { "" }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +155,8 @@ pub struct BehaviorConfig {
     pub download_pill: bool,
     /// Whether the equalizer follows the sound your PC is playing (default: true)
     pub audio_reactive: bool,
+    /// Whether scripts may show progress with `notch live` (default: true)
+    pub live_activities: bool,
     /// Global shortcut to toggle the notch open/closed (default: "Win+Alt+N")
     pub toggle_hotkey: String,
 }
@@ -147,6 +172,7 @@ impl Default for BehaviorConfig {
             sound_effects: true,
             download_pill: true,
             audio_reactive: true,
+            live_activities: true,
             toggle_hotkey: "Win+Alt+N".to_string(),
         }
     }
@@ -290,8 +316,17 @@ download_pill = true
 # Whether the equalizer moves with the sound your PC is playing (speakers only, never the microphone)
 audio_reactive = true
 
+# Whether scripts and programs may show progress in the notch: notch live "Build" 40
+live_activities = true
+
 # Global keyboard shortcut to toggle the notch open or closed
 toggle_hotkey = "Win+Alt+N"
+
+[calendar]
+# Private iCal link of your calendar (https:// or webcal://), for the meeting countdown.
+# Easier: copy the link, then click Calendar in Settings. Treat it like a password.
+url = ""
+enabled = true
 "##;
 
 pub fn load() -> Config {
@@ -364,6 +399,8 @@ mod tests {
         assert_eq!(cfg.behavior.hover_delay_ms, 120);
         assert!(cfg.behavior.auto_hide_fullscreen);
         assert!(cfg.behavior.sound_effects);
+        assert!(cfg.behavior.live_activities);
+        assert!(cfg.calendar.enabled && cfg.calendar.active().is_empty());
         assert_eq!(cfg.behavior.toggle_hotkey, "Win+Alt+N");
     }
 

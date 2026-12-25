@@ -21,17 +21,39 @@ impl App {
             Live::Reminder
         } else if self.download.is_some() {
             Live::Download
+        } else if self.activity.as_ref().is_some_and(|a| a.loud()) {
+            Live::Activity
+        } else if self.meeting_urgent() {
+            Live::Meeting
         } else if self.welcome_tour {
             Live::Welcome
+        } else if self.activity.is_some() {
+            Live::Activity
         } else if self.focus.running() {
             Live::Timer
         } else if self.lyric_text().is_some_and(|t| !t.is_empty()) && self.info.playing {
             Live::Lyric
         } else if self.info.has_session {
             Live::Media
+        } else if self.meeting.is_some() {
+            Live::Meeting
         } else {
             Live::Idle
         }
+    }
+
+    /// Just announced, or about to start: covers music. In between the music has the pill.
+    fn meeting_urgent(&self) -> bool {
+        self.meeting.as_ref().is_some_and(|(m, since)| since.elapsed().as_secs() < 15 || m.start - media::unix_now() <= 120.0)
+    }
+
+    /// The pill is taken by something with an end, so music (or the timer) moves to the bubble.
+    fn busy(&self) -> bool {
+        self.focus.running() || self.activity.is_some()
+    }
+
+    pub(crate) fn has_second(&self) -> bool {
+        self.busy() && self.info.has_session || self.activity.is_some() && self.focus.running()
     }
 
     /// Lyric line currently being sung (if lyrics are enabled and found).
@@ -60,8 +82,11 @@ impl App {
             Live::Hud(Hud::Caps(_) | Hud::Layout(_)) => 280.0,
             Live::Hud(_) => 300.0,
             Live::Alert => 270.0,
-            Live::Reminder => 340.0,
+            Live::Reminder => 380.0,
             Live::Download => 350.0,
+            Live::Activity => 300.0,
+            Live::Meeting if self.meeting.as_ref().is_some_and(|(m, _)| m.join.is_some()) => 390.0,
+            Live::Meeting => 330.0,
             Live::Welcome => 340.0,
             Live::Timer => 236.0,
             Live::Media | Live::Lyric => {
@@ -98,14 +123,7 @@ impl App {
         self.open = !self.open;
         if self.open {
             // hovering stays false so the next mouse move arms WM_MOUSELEAVE and the notch can auto-close
-            if self.alert && self.config.tabs.focus {
-                self.tab = Tab::Focus;
-            }
-            if self.reminder.is_some() && self.config.tabs.tasks {
-                self.tab = Tab::Tasks;
-            }
-            self.alert = false;
-            self.reminder = None;
+            self.go_to_live_tab();
         } else {
             self.pinned = false;
             self.hovering = false;
@@ -115,6 +133,18 @@ impl App {
             self.stop_editing();
         }
         self.retarget();
+    }
+
+    /// Opening from an alert lands on the tab it is about.
+    fn go_to_live_tab(&mut self) {
+        if self.alert && self.config.tabs.focus {
+            self.tab = Tab::Focus;
+        }
+        if (self.reminder.is_some() || self.live == Live::Meeting) && self.config.tabs.tasks {
+            self.tab = Tab::Tasks;
+        }
+        self.alert = false;
+        self.reminder = None;
     }
 
     pub(crate) fn toggle_pin(&mut self) {
@@ -163,6 +193,8 @@ impl App {
             && !self.hovering
             && self.slim
             && !self.has_active_lyrics()
+            && !(live == Live::Activity && self.activity.as_ref().is_some_and(|a| a.loud()))
+            && !(live == Live::Meeting && self.meeting_urgent())
             && !matches!(
                 live,
                 Live::Hud(_) | Live::Alert | Live::Reminder | Live::Download | Live::Welcome | Live::Lyric
@@ -188,7 +220,7 @@ impl App {
         // the pill swells a little under the cursor, before it decides to open
         let lift = self.hovering && !self.open;
         let (w, h) = if lift { (w + 8.0, h + 2.0) } else { (w, h) };
-        let split = !self.open && h > 26.0 && self.focus.running() && self.info.has_session;
+        let split = !self.open && h > 26.0 && self.has_second();
         self.bubble.to = if split { liquid::BUBBLE_TRAVEL } else { 0.0 };
         self.w.to = w;
         self.h.to = h;
@@ -239,19 +271,24 @@ impl App {
     fn update_live_timer(&mut self) {
         let power_hud = matches!(self.live, Live::Hud(Hud::Power(_, _)));
         let music = self.open && self.tab == Tab::Music && self.info.playing && !self.hidden;
+        let spinning = self.live == Live::Activity
+            && !self.calm
+            && !self.is_slim(self.live)
+            && self.activity.as_ref().is_some_and(|a| a.running() && a.progress.is_none());
         let want = music
             || !self.open
             && !self.hidden
             && (self.welcome_tour
                 || power_hud
+                || spinning
                 || ((matches!(self.live, Live::Media | Live::Lyric)
-                    || (self.focus.running() && self.info.has_session))
+                    || (self.busy() && self.info.has_session))
                     && self.info.playing));
         // slim and compact bars have no equalizer worth listening for
         audio::listen(
             self.config.behavior.audio_reactive
                 && self.info.playing
-                && (music || want && (matches!(self.live, Live::Media | Live::Lyric) || self.focus.running())),
+                && (music || want && (matches!(self.live, Live::Media | Live::Lyric) || self.busy())),
         );
         // the open panel is 15 times larger and its light moves slowly: fewer frames will do
         let pace = if music { 50 } else { 33 } * want as u32;
@@ -279,7 +316,9 @@ impl App {
     fn still_moving(&self) -> bool {
         let ringing = self.live == Live::Reminder && self.live_since.elapsed().as_secs_f32() < 1.2;
         let popping = self.draft_time_since.is_some_and(|t| t.elapsed().as_secs_f32() < 0.35);
-        self.drag_in || ringing || popping || !self.sparks.is_empty() || self.flip.is_some() || (self.live == Live::Lyric && self.line_alpha() < 1.0)
+        let landing = self.live == Live::Activity
+            && self.activity.as_ref().is_some_and(|a| !a.running() && a.since.elapsed().as_secs_f32() < 0.4);
+        self.drag_in || ringing || popping || landing || !self.sparks.is_empty() || self.flip.is_some() || (self.live == Live::Lyric && self.line_alpha() < 1.0)
     }
 
     /// A last frame can still be queued after the motion ends; ignore it.
@@ -391,7 +430,9 @@ impl App {
     }
 
     fn open_on_hover(&mut self) {
-        if !self.hovering || self.open || !self.config.behavior.hover_to_open || self.live == Live::Download {
+        // these pills have buttons of their own; a click beside them opens the notch
+        let has_buttons = matches!(self.live, Live::Download | Live::Reminder | Live::Meeting);
+        if !self.hovering || self.open || !self.config.behavior.hover_to_open || has_buttons {
             return;
         }
         self.hover_ready = true;
@@ -404,14 +445,7 @@ impl App {
             self.retarget();
         } else {
             self.open = true;
-            if self.alert && self.config.tabs.focus {
-                self.tab = Tab::Focus;
-            }
-            if self.reminder.is_some() && self.config.tabs.tasks {
-                self.tab = Tab::Tasks;
-            }
-            self.alert = false;
-            self.reminder = None;
+            self.go_to_live_tab();
             self.retarget();
         }
     }
@@ -469,6 +503,7 @@ impl App {
                 self.open = true;
                 self.hovering = true;
                 self.hover_ready = true;
+                self.go_to_live_tab();
                 self.retarget();
             }
             self.stop_editing();
@@ -545,6 +580,41 @@ impl App {
                     self.on_drop(vec![path]);
                 }
             }
+            Action::MeetingJoin | Action::MeetingDismiss => {
+                if let Some((m, _)) = self.meeting.take() {
+                    if let (Action::MeetingJoin, Some(link)) = (action, &m.join) {
+                        shelf::open(link);
+                    }
+                    self.play_sound(system::Sound::Pop);
+                    self.meetings_seen.push((m.uid, m.start));
+                }
+            }
+            Action::NextMeetingJoin => {
+                if let Some(m) = self.meetings.first() {
+                    if let Some(link) = &m.join {
+                        shelf::open(link);
+                    }
+                    self.meetings_seen.push((m.uid.clone(), m.start));
+                    self.sync_meeting();
+                }
+            }
+            Action::ReminderDone | Action::ReminderSnooze => {
+                let task = self.reminder.take().and_then(|(text, label)| {
+                    self.tasks.iter_mut().find(|t| !t.done && t.text == text && t.label == label)
+                });
+                if let Some(task) = task {
+                    if action == Action::ReminderSnooze {
+                        task.snooze();
+                        self.play_sound(system::Sound::Pop);
+                    } else {
+                        task.done = task.repeat == 0; // a repeating one already waits for its next day
+                        self.happy_until = Some(Instant::now() + Duration::from_millis(2500));
+                        self.play_sound(system::Sound::Chime);
+                        self.celebrate(40);
+                    }
+                    self.save();
+                }
+            }
             Action::ShelfItem(i) => {
                 if let Some(item) = self.shelf.get(i) {
                     shelf::open(&item.path);
@@ -567,8 +637,13 @@ impl App {
             Action::TaskToggle(i) => {
                 let mut toggled = None;
                 if let Some(t) = self.tasks.get_mut(i) {
-                    t.done = !t.done;
-                    toggled = Some(t.done);
+                    if t.repeat != 0 {
+                        t.advance(); // done for this time: on to the next one
+                        toggled = Some(true);
+                    } else {
+                        t.done = !t.done;
+                        toggled = Some(t.done);
+                    }
                 }
                 if let Some(done) = toggled {
                     if done {
@@ -680,6 +755,37 @@ impl App {
                 self.play_sound(system::Sound::Pop);
                 self.redraw();
             }
+            Action::SettingsPage => {
+                self.more_settings = !self.more_settings;
+                self.play_sound(system::Sound::Pop);
+            }
+            Action::SettingsToggleDownloads | Action::SettingsToggleReactive | Action::SettingsToggleActivities => {
+                let b = &mut self.config.behavior;
+                let option = match action {
+                    Action::SettingsToggleDownloads => &mut b.download_pill,
+                    Action::SettingsToggleReactive => &mut b.audio_reactive,
+                    _ => &mut b.live_activities,
+                };
+                *option = !*option;
+                self.config.save();
+                self.sync_sources();
+                self.play_sound(system::Sound::Pop);
+            }
+            Action::SettingsToggleCalendar => {
+                let c = &mut self.config.calendar;
+                if !c.active().is_empty() {
+                    c.enabled = false;
+                } else {
+                    // a freshly copied link wins over the remembered one
+                    if let Some(link) = system::clipboard_text(self.hwnd).filter(|t| calendar::looks_like_calendar(t)) {
+                        c.url = link.trim().to_string();
+                    }
+                    c.enabled = true;
+                }
+                self.config.save();
+                self.sync_sources();
+                self.play_sound(system::Sound::Pop);
+            }
             Action::SettingsCyclePosition => {
                 self.config.notch.cycle_position();
                 self.config.save();
@@ -710,8 +816,11 @@ impl App {
                 self.redraw();
             }
             Action::SettingsResetDefaults => {
-                self.config = config::Config::default();
+                // the calendar link is not a preference, and hard to get back
+                let calendar = std::mem::take(&mut self.config.calendar);
+                self.config = config::Config { calendar, ..Default::default() };
                 self.config.save();
+                self.sync_sources();
                 self.sync_clipboard_listener();
                 self.play_sound(system::Sound::Pop);
                 self.relayout();
@@ -777,8 +886,32 @@ impl App {
 
     fn clamp_scroll(&mut self) {
         self.shelf_scroll = self.shelf_scroll.min(self.shelf.len().saturating_sub(SHELF_VISIBLE));
-        self.task_scroll = self.task_scroll.min(self.tasks.len().saturating_sub(TASKS_VISIBLE));
+        self.task_scroll = self.task_scroll.min(self.tasks.len().saturating_sub(self.tasks_visible()));
         self.clip_scroll = self.clip_scroll.min(self.clips.len().saturating_sub(CLIPS_VISIBLE));
+    }
+
+    /// The next meeting takes one of the rows in the Tasks tab.
+    pub(crate) fn tasks_visible(&self) -> usize {
+        TASKS_VISIBLE - usize::from(!self.meetings.is_empty())
+    }
+
+    /// Starts and stops everything that listens outside the notch, to match the settings.
+    pub(crate) fn sync_sources(&mut self) {
+        if self.config.behavior.download_pill {
+            downloads::start(self.hwnd.0 as isize, WM_APP_DOWNLOAD);
+        } else {
+            downloads::stop();
+            self.download = None;
+        }
+        if !self.config.behavior.live_activities {
+            self.activity = None;
+        }
+        // an empty link must not wipe the meeting of NOTCH_DEMO
+        if !(self.config.calendar.active().is_empty() && calendar::status() == calendar::Status::Off) {
+            calendar::follow(self.config.calendar.active());
+            self.on_calendar();
+        }
+        self.update_live_timer();
     }
 
     pub(crate) fn sync_clipboard_listener(&mut self) {
@@ -920,7 +1053,7 @@ impl App {
                 if let Some(task) = tasks::Task::parse(&self.draft) {
                     self.tasks.push(task);
                     self.draft.clear();
-                    self.task_scroll = self.tasks.len().saturating_sub(TASKS_VISIBLE);
+                    self.task_scroll = self.tasks.len().saturating_sub(self.tasks_visible());
                     self.save();
                 }
             }
@@ -978,6 +1111,85 @@ impl App {
         self.retarget();
     }
 
+    // ---- Live activities -----------------------------------------------------------------
+
+    pub(crate) fn on_activity(&mut self, m: activity::Message) {
+        if !self.config.behavior.live_activities {
+            return;
+        }
+        let now = Instant::now();
+        let known = self.activity.as_ref().filter(|a| a.title == m.title);
+        if known.is_some_and(|a| m.sent < a.sent) {
+            return; // overtaken by a newer message
+        }
+        let started = known.filter(|a| a.running()).map_or(now, |a| a.started);
+        let running = m.state == activity::State::Running;
+        if let Some(a) = self.activity.as_mut().filter(|a| a.title == m.title && a.running() && running) {
+            (a.progress, a.updated, a.sent) = (m.progress, now, m.sent);
+            self.update_live_timer();
+            self.redraw();
+            return;
+        }
+        self.activity = Some(activity::Activity {
+            title: m.title,
+            state: m.state,
+            progress: m.progress,
+            started,
+            since: now,
+            updated: now,
+            sent: m.sent,
+        });
+        self.live_since = now;
+        match m.state {
+            activity::State::Running => {}
+            activity::State::Done => {
+                self.happy_until = Some(now + Duration::from_secs(9));
+                self.play_sound(system::Sound::Chime);
+                self.celebrate(60);
+            }
+            activity::State::Failed => self.play_sound(system::Sound::Drop),
+        }
+        self.bump();
+        self.retarget();
+    }
+
+    // ---- Meetings ------------------------------------------------------------------------
+
+    pub(crate) fn on_calendar(&mut self) {
+        self.meetings = calendar::meetings();
+        self.sync_meeting();
+        self.clamp_scroll();
+        self.redraw();
+    }
+
+    /// Counts down the first meeting that starts within ten minutes, until five minutes into it.
+    pub(crate) fn sync_meeting(&mut self) {
+        let now = media::unix_now();
+        self.meetings.retain(|m| m.end.max(m.start + 60.0) > now);
+        let seen = &self.meetings_seen;
+        let next = self.meetings.iter().find(|m| {
+            m.start - now <= 600.0 && now < m.start + 300.0 && !seen.iter().any(|(uid, start)| *uid == m.uid && *start == m.start)
+        });
+        let same = match (next, &self.meeting) {
+            (Some(a), Some((b, _))) => a.uid == b.uid && a.start == b.start,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            // the title or the link may have been edited meanwhile
+            if let (Some(next), Some((m, _))) = (next, self.meeting.as_mut()) {
+                *m = next.clone();
+            }
+            return;
+        }
+        self.meeting = next.map(|m| (m.clone(), Instant::now()));
+        if self.meeting.is_some() {
+            self.play_sound(system::Sound::Chime);
+            self.bump();
+        }
+        self.retarget();
+    }
+
     // ---- HUD, power, timers --------------------------------------------------------------
 
     fn show_hud(&mut self, hud: Hud) {
@@ -1027,6 +1239,11 @@ impl App {
                     TIMER_HUD => {
                         self.hud = None;
                         self.redraw();
+                    }
+                    // don't take the buttons away from under the cursor
+                    TIMER_ALERT if self.reminder.is_some() && self.hovering => {
+                        unsafe { SetTimer(self.hwnd, TIMER_ALERT, 2000, None) };
+                        return;
                     }
                     TIMER_ALERT => {
                         self.alert = false;
@@ -1097,11 +1314,23 @@ impl App {
             self.retarget();
         }
 
+        if self.activity.as_ref().is_some_and(|a| a.over()) {
+            self.activity = None;
+        }
+        self.sync_meeting();
+        // elapsed time and countdown move every second
+        dirty |= !self.open && matches!(self.live, Live::Activity | Live::Meeting);
+
         // task reminder
         let now = media::unix_now();
         if let Some(task) = self.tasks.iter_mut().find(|t| !t.done && !t.notified && t.due.is_some_and(|d| d <= now)) {
-            task.notified = true;
             self.reminder = (!self.open).then(|| (task.text.clone(), task.label.clone()));
+            if task.repeat != 0 {
+                task.advance();
+            } else {
+                task.notified = true;
+            }
+            self.save();
             self.play_sound(system::Sound::Chime);
             self.notify();
             dirty = true;
@@ -1188,6 +1417,9 @@ impl App {
         }
 
         self.sync_lyric();
+        if self.current_live() != self.live {
+            self.retarget(); // something stopped being urgent
+        }
         if dirty {
             self.redraw();
         }

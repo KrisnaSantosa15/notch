@@ -9,7 +9,9 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activity;
 mod audio;
+mod calendar;
 mod downloads;
 mod events;
 mod frames;
@@ -56,6 +58,7 @@ const WM_APP_THUMB: u32 = WM_APP + 5;
 const WM_APP_WIDGET: u32 = WM_APP + 6;
 const WM_APP_FRAME: u32 = WM_APP + 7;
 const WM_APP_DOWNLOAD: u32 = WM_APP + 8;
+const WM_APP_CALENDAR: u32 = WM_APP + 9;
 const WM_MOUSELEAVE: u32 = 0x02A3; // not exported by WindowsAndMessaging module
 const PBT_APMPOWERSTATUSCHANGE: usize = 0x0A;
 const HOTKEY_TOGGLE: i32 = 100;
@@ -134,6 +137,12 @@ enum Action {
     OpenUpdate,
     DownloadOpen,
     DownloadShelf,
+    MeetingJoin,
+    MeetingDismiss,
+    /// Join from the Tasks tab, which shows the next meeting even when it is hours away.
+    NextMeetingJoin,
+    ReminderDone,
+    ReminderSnooze,
     TogglePin,
     SettingsAccent(usize),
     SettingsToggleSound,
@@ -141,6 +150,11 @@ enum Action {
     SettingsToggleSlim,
     SettingsToggleHover,
     SettingsToggleAutostart,
+    SettingsPage,
+    SettingsToggleDownloads,
+    SettingsToggleReactive,
+    SettingsToggleActivities,
+    SettingsToggleCalendar,
     SettingsCyclePosition,
     SettingsCycleMonitor,
     SettingsToggleTab(usize),
@@ -165,6 +179,8 @@ enum Live {
     Alert,
     Reminder,
     Download,
+    Activity,
+    Meeting,
     Timer,
     Welcome,
     Lyric,
@@ -306,6 +322,15 @@ struct App {
     reminder: Option<(String, String)>,
     /// The file that just finished downloading, and when.
     download: Option<(String, Instant)>,
+    /// What a script is showing with `notch live`.
+    activity: Option<activity::Activity>,
+    /// Meetings of the next 24 hours, soonest first.
+    meetings: Vec<calendar::Meeting>,
+    /// The one being counted down, and when it was announced.
+    meeting: Option<(calendar::Meeting, Instant)>,
+    /// Joined or waved away: id and start.
+    meetings_seen: Vec<(String, f64)>,
+    more_settings: bool,
     battery: Option<(bool, u8)>,
     privacy: (bool, bool), // (camera_in_use, microphone_in_use)
     stats: (u8, u8),       // (cpu_percent, ram_percent)
@@ -532,6 +557,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_APP_DOWNLOAD => {
             with_app(|a| a.on_download());
         }
+        WM_APP_CALENDAR => {
+            with_app(|a| a.on_calendar());
+        }
+        WM_COPYDATA => {
+            let shown = activity::receive(lp).is_some_and(|m| with_app(|a| a.on_activity(m)).is_some());
+            return LRESULT(shown as isize);
+        }
         WM_APP_MEDIA => {
             with_app(|a| a.on_media());
         }
@@ -644,6 +676,12 @@ fn add_tray_icon(hwnd: HWND) {
 }
 
 fn main() -> Result<()> {
+    // `notch live "Build" 40` talks to the notch that is already running, then leaves
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.first().map(String::as_str), Some("live" | "done" | "fail")) {
+        let message = activity::from_args(&args, (media::unix_now() * 1000.0) as u64);
+        std::process::exit(if message.is_some_and(|m| activity::send(&m)) { 0 } else { 1 });
+    }
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(None)?;
@@ -731,6 +769,11 @@ fn main() -> Result<()> {
             alert: false,
             reminder: None,
             download: None,
+            activity: None,
+            meetings: Vec::new(),
+            meeting: None,
+            meetings_seen: Vec::new(),
+            more_settings: false,
             battery: system::battery(),
             privacy: (false, false),
             stats: (0, system::ram_usage()),
@@ -789,7 +832,7 @@ fn main() -> Result<()> {
             });
         }
 
-        // debug: NOTCH_DEMO=bubble|sparks|download:path starts that effect right away
+        // debug: NOTCH_DEMO=bubble|sparks|download:path|meeting:seconds starts that effect right away
         match std::env::var("NOTCH_DEMO").as_deref() {
             Ok("bubble") => {
                 with_app(|a| {
@@ -800,6 +843,12 @@ fn main() -> Result<()> {
             Ok(demo) if demo.starts_with("download:") => {
                 with_app(|a| a.show_download(demo[9..].to_string()));
             }
+            Ok(demo) if demo.starts_with("meeting:") => {
+                let start = media::unix_now() + demo[8..].parse::<f64>().unwrap_or(300.0);
+                let join = Some("https://meet.google.com/abc-defg-hij".to_string());
+                calendar::pretend(vec![calendar::Meeting { uid: "demo".into(), title: "Weekly design review".into(), start, end: start + 1800.0, join }]);
+                with_app(|a| a.on_calendar());
+            }
             Ok("sparks") => {
                 with_app(|a| a.celebrate(90));
             }
@@ -809,9 +858,8 @@ fn main() -> Result<()> {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); // glass window appears automatically when the notch opens
         SetTimer(hwnd, TIMER_TICK, 1000, None);
         frames::init(hwnd.0 as isize, WM_APP_FRAME);
-        if with_app(|a| a.config.behavior.download_pill) == Some(true) {
-            downloads::start(hwnd.0 as isize, WM_APP_DOWNLOAD);
-        }
+        calendar::start(hwnd.0 as isize, WM_APP_CALENDAR);
+        with_app(|a| a.sync_sources());
         system::register_volume_notify(hwnd, WM_APP_KEY);
         let _ = RegisterHotKey(hwnd, HOTKEY_TOGGLE, HOT_KEY_MODIFIERS(toggle_mods), toggle_vk);
         let _ = RegisterHotKey(hwnd, HOTKEY_PIN, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'P' as u32);

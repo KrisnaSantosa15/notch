@@ -39,6 +39,7 @@ pub enum Icon {
     Close,
     Plus,
     Pin,
+    Video,
 }
 
 /// Secondary text on glass: translucent white instead of grey, ensuring readability
@@ -452,6 +453,12 @@ impl Frame<'_> {
                 let s = z * 0.38;
                 self.stroke(line(cx - s, cy, cx + s, cy), z * 0.12, rgb, a);
                 self.stroke(line(cx, cy - s, cx, cy + s), z * 0.12, rgb, a);
+            }
+            Icon::Video => {
+                self.fill(rrect(cx - z * 0.5, cy - z * 0.32, z * 0.66, z * 0.64, z * 0.16), rgb, a);
+                let lens = poly(&[(cx + z * 0.24, cy), (cx + z * 0.48, cy - z * 0.22), (cx + z * 0.48, cy + z * 0.22)]);
+                self.stroke(lens.clone(), z * 0.08, rgb, a);
+                self.fill(lens, rgb, a);
             }
             Icon::Pin => {
                 self.fill(rrect(cx - z * 0.3, cy - z * 0.44, z * 0.6, z * 0.14, z * 0.06), rgb, a);
